@@ -1,0 +1,14 @@
+{
+    "name": "cap-plugin-features-worker",
+    "type": "module",
+    "scripts": {
+        "start": "vite"
+    },
+    "devDependencies": {
+        "@cap-js/sqlite": ">=2",
+        "@sap/cds": ">=9",
+        "@sqlite.org/sqlite-wasm": "latest",
+        "express": ">=4",
+        "vite": "^8"
+    }
+}

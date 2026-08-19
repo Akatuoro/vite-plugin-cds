@@ -1,3 +1,7 @@
+import { join } from 'node:path'
+import { readFileSync } from 'node:fs';
+import dir from './dir'
+const { __dirname } = dir(import.meta.url)
 
 export function injectPagesList(pages) {
   // build URLs relative to your root ('./pages')
@@ -24,6 +28,48 @@ export function injectPagesList(pages) {
             children: `window.__PAGES__ = ${JSON.stringify(toc)};`,
           },
         ],
+      };
+    },
+  };
+}
+
+
+export function injectScripts({ root, pages, worker } = {}) {
+  return {
+    name: 'inject-scripts', // this name will show up in logs and errors
+    enforce: 'pre',
+    resolveId(source) {
+      if (/\.(main|worker)\.js/.test(source)) {
+        return root + source
+      }
+      return null
+    },
+    load(id) {
+      if (id.endsWith('.main.js')) {
+        const name = id.split('/').at(-1).replace('.main.js', '')
+        const template = readFileSync(join(__dirname, 'worker', 'template.main.js'), 'utf8')
+        return template.replace('{{name}}', name)
+      }
+      if (id.includes('.worker.js')) {
+        const name = id.split('/').at(-1).replace(/.worker.js.*/, '')
+        const template = readFileSync(join(__dirname, 'worker', 'template.worker.js'), 'utf8')
+        return template.replace('{{name}}', name)
+      }
+      return null
+    },
+    transformIndexHtml(html, ctx) {
+      if (!pages.some(p => ctx.path.endsWith(p))) return html;
+      const name = ctx.path.split('/').at(-1).replace('.html', '')
+      const ending = worker ? '.main.js' : '.js'
+      const src = ctx.path.replace('.html', ending)
+
+      return {
+        html,
+        tags: [{
+          tag: "script",
+          injectTo: "head",
+          attrs: { src, type: 'module' }
+        }],
       };
     },
   };

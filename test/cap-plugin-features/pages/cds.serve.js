@@ -1,15 +1,13 @@
 process.env.DEBUG = 'all'
 
 import { serve } from '../lib/bookshop/serve';
-import { traceConsole } from '../lib/utils';
-
-const log = document.getElementById('log')
+import { Display, traceConsole } from '../lib/utils';
 
 const entries = []
 
 function add(...args) {
     entries.push(args.join(' '))
-    log.textContent = entries.join('\n')
+    Display.set('log', entries.join('\n'))
 }
 
 const reset = traceConsole({

@@ -1,6 +1,7 @@
 import cds from '@sap/cds';
 import sqlite from 'better-sqlite3';
-import { repl } from '../lib/utils';
+import { Display } from '../lib/utils';
+const repl = (fn) => Display.repl(fn)
 
 const model = `
 entity Books {
@@ -28,4 +29,3 @@ await repl(async () => await UPDATE.entity(Books).set({ title: 'LOTR 2' }).where
 await repl(async () => await cds.ql `select from Books { ID, title }`)
 await repl(async () => await DELETE.from(Books).where({ ID: 2 }))
 await repl(async () => await cds.ql `select from Books { ID, title }`)
-

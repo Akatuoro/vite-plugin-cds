@@ -2,7 +2,7 @@ process.env.DEBUG = 'all'
 import cds from '@sap/cds';
 import express from 'express';
 import sqlite from 'better-sqlite3';
-import { set } from '../lib/utils';
+import { Display } from '../lib/utils';
 
 const sleep = t => new Promise(r => setTimeout(r, t));
 
@@ -33,7 +33,6 @@ const serve = async () => {
     cds.shutdown = (err) => console.error(err);
 }
 
-const appDiv = document.getElementById('app');
 await serve();
 (async () => {
 
@@ -60,7 +59,7 @@ await serve();
         const result = await cds.ql `select from ${Books} {title, createdBy, updatedBy}`
         console.info('result after insert:', JSON.stringify(result, null, 2))
 
-        set('insert', 'Result insert:\n\n' + JSON.stringify(result, null, 2))
+        Display.set('insert', 'Result insert:\n\n' + JSON.stringify(result, null, 2))
     }
 
 
@@ -87,7 +86,7 @@ await serve();
         const result = await cds.ql `select from ${Books} {title, createdBy, updatedBy}`
         console.info('result after insertAndUpdate:', JSON.stringify(result, null, 2))
 
-        set('insertAndUpdate', 'Result insertAndUpdate:\n\n' + JSON.stringify(result, null, 2))
+        Display.set('insertAndUpdate', 'Result insertAndUpdate:\n\n' + JSON.stringify(result, null, 2))
     }
 
     console.debug('done')

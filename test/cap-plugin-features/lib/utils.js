@@ -1,23 +1,40 @@
 
-export function set(name, content) {
-    document.getElementById(name).textContent = content
-}
-
-export async function repl(fn) {
-    const fnBody = fn.toString()
-    const cmd = '> ' + fnBody.slice(fnBody.indexOf('=>') + 3)
-    const parent = document.getElementById('repl')
-    const pre = document.createElement('pre')
-    pre.textContent = `${cmd}\nloading...`
-    parent.appendChild(pre)
-
-    try {
-        const result = fnBody.startsWith('async')? await fn() : fn()
-        pre.textContent = `${cmd}\n${typeof result === 'string'? result : JSON.stringify(result)}`
+export class Display {
+    static set(name, content, parent) {
+        let el = document.getElementById(name)
+        if (!el) {
+            const p = document.getElementById(parent ?? 'app')
+            el = document.createElement('pre')
+            p.appendChild(el)
+            el.id = name
+        }
+        el.textContent = content
     }
-    catch (e) {
-        console.log('Error: ', e)
-        pre.textContent = `${cmd}\nError: ${e instanceof Error? e.message : JSON.stringify(e)}`
+
+    static async repl(fn) {
+        Display.repl.id ??= 0
+        const id = Display.repl.id++
+        const fnBody = fn.toString()
+        const cmd = '> ' + fnBody.slice(fnBody.indexOf('=>') + 3)
+
+        const set = txt => Display.set(`repl-${id}`, txt, 'repl')
+        set(`${cmd}\nloading...`)
+
+        try {
+            const result = fnBody.startsWith('async')? await fn() : fn()
+            set(`${cmd}\n${typeof result === 'string'? result : JSON.stringify(result)}`)
+        }
+        catch (e) {
+            console.log('Error: ', e)
+            set(`${cmd}\nError: ${e instanceof Error? e.message : JSON.stringify(e)}`)
+        }
+    }
+
+    static add(content) {
+        const appDiv = document.getElementById('app')
+        const toAdd = document.createElement('pre');
+        toAdd.textContent = content
+        appDiv.appendChild(toAdd);
     }
 }
 

@@ -1,5 +1,6 @@
 import { serve } from '../lib/bookshop/serve';
-import { repl } from '../lib/utils';
+import { Display } from '../lib/utils';
+const repl = (fn) => Display.repl(fn)
 
 await serve()
 
