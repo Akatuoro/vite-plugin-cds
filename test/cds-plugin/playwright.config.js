@@ -8,6 +8,6 @@ export default defineConfig({
         url,
         command: 'npm run start -- --port 4183',
         reuseExistingServer: !process.env.CI,
-        timeout: 120000,
+        timeout: 5000,
     },
 })

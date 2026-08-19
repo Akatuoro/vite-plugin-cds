@@ -22,7 +22,7 @@ export const createConfig = (importer = import.meta.url, prod = false) => {
                 'npx vite build && npx vite preview --port 4185' :
                 'npx vite --port 4185',
             reuseExistingServer: !process.env.CI,
-            timeout: 120000,
+            timeout: 20000,
         },
     })
 }
