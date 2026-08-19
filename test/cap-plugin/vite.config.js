@@ -1,5 +1,5 @@
 import { defineConfig } from 'vite'
-import { cap, node } from '../../';
+import { cap, node } from '../../index.js';
 
 const config = defineConfig({
   plugins: [ node(), cap() ],

@@ -1,7 +1,7 @@
 import { resolve } from 'node:path'
 import { version} from 'vite'
 import dir from '../cap-plugin-features/lib/dir'
-import { createConfig } from '../cap-plugin-features/vite.config';
+import { createConfig } from '../cap-plugin-features/vite.config.js';
 const { __dirname } = dir(import.meta.url)
 
 if (!version.startsWith('5')) throw new Error(`Expecting to test vite version 5, got version ${version}`)

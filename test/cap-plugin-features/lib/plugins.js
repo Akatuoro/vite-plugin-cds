@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { readFileSync } from 'node:fs';
-import dir from './dir'
+import dir from './dir.js'
 const { __dirname } = dir(import.meta.url)
 
 export function injectPagesList(pages) {

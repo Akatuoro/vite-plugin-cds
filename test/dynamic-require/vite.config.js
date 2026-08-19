@@ -1,7 +1,7 @@
 import { defineConfig } from 'vite'
 import path from 'path';
 
-const dynamicRequireRoot = '../../';
+const dynamicRequireRoot = '../../index.js';
 
 const resolveDynReqTarget = (rel) => {
   let root = dynamicRequireRoot;

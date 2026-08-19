@@ -1,9 +1,9 @@
 import { join, resolve } from 'node:path'
 import { readdirSync } from 'node:fs';
 import { defineConfig } from 'vite'
-import { cap, node, cds } from '../../';
-import { injectPagesList, injectScripts } from './lib/plugins';
-import dir from './lib/dir'
+import { cap, node, cds } from '../../index.js';
+import { injectPagesList, injectScripts } from './lib/plugins.js';
+import dir from './lib/dir.js'
 const { __dirname } = dir(import.meta.url)
 
 
