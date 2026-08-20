@@ -166,6 +166,9 @@ export function capVite() {
           // necessary because cap coding relies on reflection:
           keepNames: true,
         },
+        worker: rolldownVersion && {
+          rolldownOptions: { output: { keepNames: true } }
+        },
         build: rolldownVersion? {
           chunkSizeWarningLimit: 1500,
           rolldownOptions: {
