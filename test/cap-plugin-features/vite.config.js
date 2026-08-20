@@ -9,11 +9,12 @@ const { __dirname } = dir(import.meta.url)
 
 export function createConfig({ root, build, worker } = {}) {
 
-  const pages = readdirSync(join(__dirname, 'pages')).filter(name => name.endsWith('.html') && !name.endsWith('index.html'))
+  const pages = readdirSync(join(__dirname, 'pages')).filter(name => name.endsWith('.html'))
 
   const config = defineConfig({
-    plugins: [ node(), cap(), cds(), injectPagesList(pages), injectScripts({ root: join(__dirname, 'pages'), pages, worker: true }), ],
+    plugins: [ node(), cap(), cds(), injectPagesList(pages), injectScripts({ root: join(__dirname, 'pages'), pages, worker }), ],
     worker: {
+      format: 'es',
       plugins: () => config.plugins
     },
     build: build? build(pages) : {

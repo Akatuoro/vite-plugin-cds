@@ -1,4 +1,4 @@
-import { Display } from '../lib/utils.js'; // import path relative to pages/
+import { Display } from 'virtual:cap-plugin-features:utils';
 
 const ctx = self
 ctx.addEventListener("message", async event => {
@@ -6,7 +6,7 @@ ctx.addEventListener("message", async event => {
     const rpc = (name) => (...args) => ctx.postMessage({ display: { name, args } })
     Display.set = rpc('set')
     Display.add = rpc('add')
-    await import('./{{name}}.js')
+    await import('virtual:cds-feature:{{name}}.js')
   } catch (err) {
     console.error(err)
     const message = err instanceof Error ? err.message : err;

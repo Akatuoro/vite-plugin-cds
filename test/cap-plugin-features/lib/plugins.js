@@ -42,35 +42,44 @@ export function injectScripts({ root, pages, worker } = {}) {
       if (/\.(main|worker)\.js/.test(source)) {
         return root + source
       }
+      if (source === 'virtual:cap-plugin-features:utils') {
+        return join(__dirname, './utils.js')
+      }
+      if (source.startsWith('virtual:cds-feature:')) {
+        return join(root, source.replace('virtual:cds-feature:', ''))
+      }
       return null
     },
     load(id) {
       if (id.endsWith('.main.js')) {
         const name = id.split('/').at(-1).replace('.main.js', '')
-        const template = readFileSync(join(__dirname, 'worker', 'template.main.js'), 'utf8')
+        const template = readFileSync(join(__dirname, 'worker/template.main.js'), 'utf8')
         return template.replace('{{name}}', name)
       }
       if (id.includes('.worker.js')) {
         const name = id.split('/').at(-1).replace(/.worker.js.*/, '')
-        const template = readFileSync(join(__dirname, 'worker', 'template.worker.js'), 'utf8')
+        const template = readFileSync(join(__dirname, 'worker/template.worker.js'), 'utf8')
         return template.replace('{{name}}', name)
       }
       return null
     },
-    transformIndexHtml(html, ctx) {
-      if (!pages.some(p => ctx.path.endsWith(p))) return html;
-      const name = ctx.path.split('/').at(-1).replace('.html', '')
-      const ending = worker ? '.main.js' : '.js'
-      const src = ctx.path.replace('.html', ending)
+    transformIndexHtml: {
+      order: 'pre',
+      handler(html, ctx) {
+        if (!pages.some(p => ctx.path.endsWith(p)) || ctx.path.endsWith('index.html')) return html;
+        const name = ctx.path.split('/').at(-1).replace('.html', '')
+        const ending = worker ? '.main.js' : '.js'
+        const src = ctx.path.replace('.html', ending)
 
-      return {
-        html,
-        tags: [{
-          tag: "script",
-          injectTo: "head",
-          attrs: { src, type: 'module' }
-        }],
-      };
+        return {
+          html,
+          tags: [{
+            tag: "script",
+            injectTo: "head",
+            attrs: { src, type: 'module' }
+          }],
+        };
+      },
     },
   };
 }

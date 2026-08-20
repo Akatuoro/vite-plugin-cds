@@ -1,4 +1,4 @@
-import { Display } from '../lib/utils'; // import path relative to pages/
+import { Display } from 'virtual:cap-plugin-features:utils';
 
 const worker = new Worker(new URL('./{{name}}.worker.js', import.meta.url), { type: 'module' });
 worker.postMessage({ id: 1 });
