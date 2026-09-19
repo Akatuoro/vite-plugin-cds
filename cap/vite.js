@@ -2,7 +2,6 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 
-import { capESBuild } from './esbuild.js';
 import { insertFileDir, preloadModules, resolve, cdsEnv } from './helpers.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -17,18 +16,6 @@ const isPathInside = (p, dir) => {
   const relative = path.relative(dir, p);
   return relative && !relative.startsWith('..') && !path.isAbsolute(relative);
 };
-
-
-const dynamicRequireRoot = path.relative(process.cwd(), path.join(ccds, '../../../../'));
-
-const resolveDynReqTarget = (p) => {
-  const resolved = resolve(p);
-  let root = dynamicRequireRoot;
-  if (!dynamicRequireRoot.endsWith('/')) root += '/';
-  const relFromRoot = path.relative(dynamicRequireRoot, resolved);
-
-  return dynamicRequireRoot + relFromRoot;
-}
 
 const rewriteRolldownReservedClassNames = (code) => {
   // oxc (used by rolldown in Vite 8) rejects some identifier names in class declarations
@@ -148,28 +135,16 @@ export function capVite() {
     },
 
     config(config) {
-      const _manualChunks = config?.build?.rollupOptions?.output?.manualChunks
-      const { rolldownVersion } = this?.meta ?? {}
       const match = (...paths) => id => paths.some(p => id.includes(p))
       return {
-        optimizeDeps: rolldownVersion? {
+        optimizeDeps: {
           include: ['@sap/cds', '@sap/cds-compiler'],
           rolldownOptions: { plugins: [capVite()] }
-        } : {
-          include: [ '@sap/cds', '@sap/cds-compiler', '@cap-js/sqlite' ],
-          esbuildOptions: {
-            plugins: [capESBuild()],
-            keepNames: true,
-          },
         },
-        esbuild: rolldownVersion? undefined : {
-          // necessary because cap coding relies on reflection:
-          keepNames: true,
-        },
-        worker: rolldownVersion && {
+        worker: {
           rolldownOptions: { output: { keepNames: true } }
         },
-        build: rolldownVersion? {
+        build: {
           chunkSizeWarningLimit: 1500,
           rolldownOptions: {
             output: {
@@ -178,32 +153,6 @@ export function capVite() {
                 { name: 'cdsc', priority: 5, test: '@sap/cds-compiler/', },
                 { name: 'cds', priority: 4, test: match('@sap/cds/', '@cap-js/db-service/', '@cap-js/sqlite/', 'generic-pool/', 'virtual:cds-env', 'vite-plugin-cds/cap/', '__vite-optional-peer-dep:tar:@sap/cds:true', 'js-yaml/'), },
               ]},
-            },
-          },
-        } : {
-          commonjsOptions: {
-            dynamicRequireTargets: [
-              '@sap/cds/lib/srv/protocols/odata-v4',
-              '@sap/cds/lib/srv/factory',
-              '@sap/cds/srv/app-service.js',
-              '@sap/cds/lib/env/defaults',
-              '@sap/cds/lib/*.js',
-              '@cap-js/sqlite',
-            ].map(resolveDynReqTarget),
-            dynamicRequireRoot,
-            ignoreDynamicRequires: true,
-            requireReturnsDefault: "preferred",
-            include: [/node_modules/, /cap/, /node/, '*.js']
-          },
-          chunkSizeWarningLimit: 1500,
-          rollupOptions: {
-            output: {
-              manualChunks: (id, api) => {
-                const match = (...paths) => paths.some(p => id.includes(p))
-                if (match('@sap/cds-compiler/')) return 'cdsc'
-                if (match('@sap/cds/', '@cap-js/db-service/', '@cap-js/sqlite/', 'generic-pool/', 'virtual:cds-env', 'vite-plugin-cds/cap/', '__vite-optional-peer-dep:tar:@sap/cds:true', 'js-yaml/')) return 'cds'
-                return _manualChunks?.(id, api) ?? null
-              }
             },
           },
         },

@@ -43,9 +43,7 @@ export function nodeVite() {
       return unsupported[id] ?? null
     },
 
-    config(config) {
-      const _manualChunks = config?.build?.rollupOptions?.output?.manualChunks
-      const { rolldownVersion } = this?.meta ?? {}
+    config() {
       const match = (...paths) => id => paths.some(p => id.includes(p))
       return {
         define: {
@@ -57,7 +55,7 @@ export function nodeVite() {
             ...libMocks,
           }
         },
-        build: rolldownVersion? {
+        build: {
           rolldownOptions: {
             output: {
               banner: windowBootstrap,
@@ -66,34 +64,14 @@ export function nodeVite() {
               ]},
             },
           },
-        } : {
-          rollupOptions: {
-            output: {
-              banner: windowBootstrap,
-              manualChunks: (id, api) => {
-                const match = (...paths) => paths.some(p => id.includes(p))
-                if (match('vite-plugin-cds/node/', '@sqlite.org/sqlite-wasm', 'commonjsHelpers.js', 'vite/modulepreload-polyfill.js')) {
-                  return 'node'
-                }
-                return _manualChunks?.(id, api) ?? null
-              }
-            }
-          }
         },
-        worker: rolldownVersion? {
+        worker: {
           rolldownOptions: {
             output: {
               banner: windowBootstrap,
             },
           },
-        } : {
-          rollupOptions: {
-            output: {
-              banner: windowBootstrap,
-            }
-          }
         },
-
         // for sqlite3-wasm
         server: {
           headers: {
@@ -101,12 +79,10 @@ export function nodeVite() {
             'Cross-Origin-Embedder-Policy': 'require-corp',
           },
         },
-        optimizeDeps: rolldownVersion ? {
+        optimizeDeps: {
           rolldownOptions: { plugins: [nodeVite()] },
           exclude: ['@sqlite.org/sqlite-wasm'],
-        } : {
-          exclude: ['@sqlite.org/sqlite-wasm'],
-        },
+        }
       };
     },
     transform(code, id) {
