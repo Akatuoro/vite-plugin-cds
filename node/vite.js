@@ -25,7 +25,7 @@ export function nodeVite() {
   // Explicit noop modules to avoid vite warnings
   // Currently not needed, but may be required in future
   const unsupported = fromEntries([
-    'module', 'cluster', 'url', 'querystring', 'http', '_http_common', 'child_process', 'worker_threads', 'readline', 'assert'
+    'module', 'cluster', 'url', 'querystring', 'http', '_http_common', 'undici', 'child_process', 'worker_threads', 'readline', 'assert'
   ].map( m => [m, resolve(path.join(__dirname, 'shims/noop.js'))] )
     .flatMap(([k, v]) => [[k, v], ['node:' + k, v]]));
 
