@@ -170,6 +170,9 @@ export function capVite() {
                 { name: 'cds', priority: 4, test: match('@sap/cds/', '@cap-js/db-service/', '@cap-js/sqlite/', 'generic-pool/', 'virtual:cds-env', 'vite-plugin-cds/cap/', '__vite-optional-peer-dep:tar:@sap/cds:true', 'js-yaml/'), },
               ]},
             },
+            checks: {
+              moduleLevelDirective: false
+            },
           },
         },
         resolve: {
