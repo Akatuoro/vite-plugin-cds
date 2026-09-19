@@ -76,17 +76,10 @@ export function capVite() {
           'get test() { return super.test = {} }',
         );
       }
-      if (id.includes('/@sap/cds/lib/srv/middlewares/trace.js')) {
-        code = code.replaceAll(/_instrument_.*\([^\)]+\);/g, '');
-      }
       if (id.includes('/@sap/cds/lib/utils/cds-utils.js')) {
         // vite complains about not being able to analyze these dynamic import statements
         // => turn off esm compatibility since we handle that anyways while bundling
         code = code.replaceAll(/\bimport\s*\(/g, 'require(')
-      }
-      if (id.includes('lib/i18n/index.js')) {
-        code = code.replaceAll('super', 'this');
-        return { code, map: null };
       }
       if (id.includes('/@sap/cds-compiler/')) {
         if (code.includes('lazyload(')) {
@@ -96,9 +89,6 @@ export function capVite() {
 
           return { code, map: null };
         }
-      }
-      if (id.includes('/@sap/cds/lib/test/cds-test.js')) {
-        return { code: `module.exports = require ('@cap-js/cds-test')` };
       }
 
       if (id.includes('SQLiteService.js')) {
@@ -158,7 +148,9 @@ export function capVite() {
       return null;
     },
 
-    config(config) {
+    config() {
+      const { rolldownVersion } = this?.meta ?? {}
+      if (!rolldownVersion) console.warn('[vite-plugin-cds] Warning: rolldown not detected, plugin will not work correctly. Upgrade to vite 8.')
       const match = (...paths) => id => paths.some(p => id.includes(p))
       return {
         optimizeDeps: {
