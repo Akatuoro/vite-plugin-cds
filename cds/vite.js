@@ -1,6 +1,21 @@
 import path from 'path';
 import cds from '@sap/cds';
 
+/**
+ * Vite plugin for importing `.cds` files.
+ * @returns {import('vite').Plugin} Vite plugin object
+ * @example
+ * // vite.config.js
+ * import { cds } from 'vite-plugin-cds'
+ * export default defineConfig({
+ *   plugins: [ cds() ],
+ *   root: './',
+ * })
+ *
+ * // index.js
+ * import model from './db/schema.cds'
+ * const { Books } = model.definitions
+ */
 export function cdsVite() {
   const VIRTUAL_PREFIX = '\0cds:';      // vite "virtual module" prefix
   const files = new Set();

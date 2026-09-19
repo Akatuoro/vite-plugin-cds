@@ -33,6 +33,30 @@ export var __toCommonJS = (mod) =>
     : __copyProps(__defProp(mod.default ?? {}, \'__esModule\', { value: true }), mod);
 `;
 
+/**
+ * Vite plugin for importing `@sap/cds` and related packages.
+ * @returns {import('vite').Plugin} Vite plugin object
+ * @example
+ * // vite.config.js
+ * import { defineConfig } from 'vite'
+ * import { cap, node } from 'vite-plugin-cds';
+ * export default defineConfig({
+ *   plugins: [ node(), cap() ],
+ *   root: './',
+ * })
+ * 
+ * // index.js
+ * import cds from '@sap/cds';
+ * const model = `
+ * service CatalogService {
+ *   entity Books {
+ *     key ID: Integer;
+ *     title: String;
+ *   }
+ * }`
+ * const csn = cds.compile(model)
+ * await cds.serve('all').from(csn)
+ */
 export function capVite() {
   return {
     name: 'cap',
