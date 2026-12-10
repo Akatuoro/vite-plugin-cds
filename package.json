@@ -17,6 +17,7 @@
         "cap",
         "cds",
         "node",
+        "dynamic-require",
         "index.js"
     ],
     "type": "module",

@@ -2,6 +2,11 @@ import { serve } from '../lib/bookshop/serve';
 import { Display } from '../lib/utils';
 const repl = (fn) => Display.repl(fn)
 
+const load = id => require(id)
+if (load('app-handler')() !== 'registered' || load('app-handler') !== cds.utils.import('test-handler')) {
+  throw new Error('Missing or duplicated dynamic module')
+}
+
 await serve()
 
 const { INSERT } = cds.ql;

@@ -3,10 +3,7 @@ class Path {
 
   // Join multiple path segments into one
   static join(...segments) {
-    return segments
-      .filter(Boolean) // Remove empty segments
-      .join('/')
-      .replace(/\/+/g, '/'); // Normalize slashes
+    return Path.normalize(segments.filter(Boolean).join('/'));
   }
 
   // Get the directory name of a path
@@ -52,7 +49,19 @@ class Path {
 
   // Normalize a path (remove redundant slashes and resolve `.` and `..`)
   static normalize(path) {
-    return Path.resolve(path);
+    const absolute = path.startsWith('/');
+    const parts = [];
+    for (const part of path.split('/')) {
+      if (!part || part === '.') continue;
+      if (part === '..') {
+        if (parts.length && parts.at(-1) !== '..') parts.pop();
+        else if (!absolute) parts.push(part);
+      } else {
+        parts.push(part);
+      }
+    }
+    const result = (absolute ? '/' : '') + parts.join('/') || '.';
+    return result !== '/' && path.endsWith('/') ? result + '/' : result;
   }
 
   // Get the relative path from one path to another

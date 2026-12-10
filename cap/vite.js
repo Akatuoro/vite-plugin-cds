@@ -1,25 +1,23 @@
 import path from 'path';
-import fs from 'fs';
 import { fileURLToPath } from 'url';
 
-import { insertFileDir, preloadModules, resolve, cdsEnv } from './helpers.js';
+import { dynamicRequire } from '../dynamic-require/vite.js';
+import { discoverModules } from './modules.js';
+import { resolve, cdsEnv } from './helpers.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const noop = path.join(__dirname, '../node/shims/noop.js');
 
-const ccds = path.dirname(resolve('@sap/cds'));
-
-const isPathInside = (p, dir) => {
-  if (!dir) return false;
-  const relative = path.relative(dir, p);
-  return relative && !relative.startsWith('..') && !path.isAbsolute(relative);
-};
+const entry = resolve('@sap/cds');
+const cdsLib = path.dirname(entry);
+const bootstrap = `require(${JSON.stringify(path.join(__dirname, 'shims/load-cds-env.js'))});`;
 
 /**
  * Vite plugin for importing `@sap/cds` and related packages.
- * @returns {import('vite').Plugin} Vite plugin object
+ * @param {{ modules?: string[] | Record<string, string> }} [options] Additional module IDs or runtime ID to import mappings.
+ * @returns {import('vite').Plugin[]} Vite plugin object
  * @example
  * // vite.config.js
  * import { defineConfig } from 'vite'
@@ -41,82 +39,38 @@ const isPathInside = (p, dir) => {
  * const csn = cds.compile(model)
  * await cds.serve('all').from(csn)
  */
-export function capVite() {
+export function capVite(options = {}) {
+  const env = cdsEnv();
+  return [
+    capPlugin(env),
+    dynamicRequire({ target: discoverModules(env, options.modules) }),
+    dynamicRequire({ target: '@sap/cds-compiler/lib/**/*.js', isolated: true }),
+  ];
+}
+
+function capPlugin(env) {
   return {
     name: 'cap',
     enforce: 'pre',
 
-    async transform(code, id) {
-      if (id.includes('/@sap/cds/lib/index.js')) {
-        code = code.replace(
-          /get test\(\) \{ return super\.test = require\('.*?cds-test\.js'\) \}/,
-          'get test() { return super.test = {} }',
-        );
-      }
-      if (id.includes('/@sap/cds/lib/utils/cds-utils.js')) {
-        // vite complains about not being able to analyze these dynamic import statements
-        // => turn off esm compatibility since we handle that anyways while bundling
-        code = code.replaceAll(/\bimport\s*\(/g, 'require(')
-      }
-      if (id.includes('/@sap/cds-compiler/')) {
-        if (code.includes('lazyload(')) {
-          // Replace lazyload('pkg') with require('pkg') for string literals only
-          code = code
-            .replace(/\blazyload\s*\(\s*(['"`])([^'"`]+)\1\s*\)/g, 'require($1$2$1)');
-
-          return { code, map: null };
-        }
-      }
-
-      if (id.endsWith('/@cap-js/sqlite/lib/SQLiteService.js')) {
-        // init driver early, avoiding dynamic require later on
-        code = code.replace(/let sqlite.*/g, "let sqlite = require('better-sqlite3')");
-        return { code };
-      }
-
-      if (isPathInside(id, ccds)) {
-        code = `require("${resolve(__dirname + '/shims/preload-modules.js')}")\n` +
-          `require("${resolve(__dirname + '/shims/load-cds-env.js')}")\n` +
-          code;
-
-        code = insertFileDir(code, id);
-
-        return { code, map: null };
-      }
+    transform(code, id) {
+      if (id.split('?', 1)[0] === entry) return { code: bootstrap + '\n' + code, map: null };
     },
-
 
     resolveId(id, importer) {
       if (id === 'virtual:cds-env') return id;
-      if (id.includes('cds-test')) {
-        const resolved = resolve(id, importer);
-        if (
-          resolved === path.join(ccds, 'lib/test/cds-test.js') ||
-          resolved === path.join(ccds, 'lib/test/cds-test')
-        ) {
-          return noop;
-        }
+      if (id === '@cap-js/cds-test') return noop;
+      if (id.endsWith('cds-test.js') || id.endsWith('cds-test')) {
+        if (resolve(id, importer) !== path.join(cdsLib, 'test/cds-test.js')) return null;
+        return noop;
       }
-      if (id.includes('auth')) {
-        const resolved = resolve(id, importer);
-        if ( resolved === path.join(ccds, 'srv/middlewares/auth/index.js') ||
-             resolved === path.join(ccds, 'srv/middlewares/auth')) {
-          return path.join(__dirname, 'polyfills/srv/middlewares/auth/index.js');
-        }
+      if (id.includes('auth') && resolve(id, importer) === path.join(cdsLib, 'srv/middlewares/auth/index.js')) {
+        return path.join(__dirname, 'polyfills/srv/middlewares/auth/index.js');
       }
       return null;
     },
     load(id) {
-      if (id === 'virtual:cds-env') {
-        // always use dev environment
-        const env = cdsEnv();
-        return 'export default ' + JSON.stringify(env);
-      };
-
-      if (id === path.join(__dirname, 'shims/preload-modules.js')) {
-        const code = fs.readFileSync(id, 'utf8');
-        return preloadModules(code, id);
-      }
+      if (id === 'virtual:cds-env') return 'export default ' + JSON.stringify(env);
       return null;
     },
 
@@ -127,7 +81,7 @@ export function capVite() {
       return {
         optimizeDeps: {
           include: ['@sap/cds', '@sap/cds-compiler'],
-          rolldownOptions: { plugins: [capVite()] }
+          rolldownOptions: { plugins: [capPlugin(env)] }
         },
         worker: {
           rolldownOptions: { output: { keepNames: true } }
@@ -149,7 +103,6 @@ export function capVite() {
         },
         resolve: {
           alias: [
-            { find: '@cap-js/cds-test', replacement: noop },
             { find: 'winston', replacement: noop },
             { find: 'sqlite3', replacement: noop },
             { find: '@sap-cloud-sdk/http-client/package.json', replacement: noop },
@@ -157,10 +110,7 @@ export function capVite() {
             { find: '@sap-cloud-sdk/http-client', replacement: noop },
             { find: '@sap-cloud-sdk/core', replacement: noop },
             { find: '@sap-cloud-sdk/connectivity', replacement: noop },
-            { find: '@sap/cds/lib/test/cds-test', replacement: noop },
-            { find: '@sap/cds/lib/test/cds-test.js', replacement: noop },
 
-            { find: '@sap/cds-compiler/lib/base/lazyload.js', replacement: noop },
             // old reference
             { find: '@sap/cds/libx/_runtime/cds-services/services/utils/compareJson', replacement: noop },
           ]
