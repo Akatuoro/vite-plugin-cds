@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Node playground</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header><strong><b>◆</b> Node playground</strong><small>Browser worker · In-memory files</small></header>
+  <main>
+    <nav>
+      <h2>Files</h2>
+      <button aria-pressed="true">index.js</button>
+      <button aria-pressed="false" hidden>bundle.js</button>
+    </nav>
+    <section>
+      <h2 id="filename">index.js</h2>
+      <textarea aria-label="Source code" spellcheck="false">const title = document.createElement('h1')
+title.textContent = 'Hello, browser!'
+document.body.append(title)
+
+const button = document.createElement('button')
+button.textContent = 'Click me'
+let count = 0
+button.onclick = () => {
+  button.textContent = 'Clicks: ' + ++count
+}
+document.body.append(button)</textarea>
+    </section>
+    <section>
+      <h2>Preview</h2>
+      <iframe title="Preview" sandbox="allow-scripts" srcdoc="<body style='font:16px system-ui;color:#52655e;padding:24px'>Run rolldown index.js to see your app.</body>"></iframe>
+    </section>
+  </main>
+  <footer>
+    <h2>Terminal</h2>
+    <div>Try <button>npm --version</button> or <button>rolldown index.js</button></div>
+    <pre role="log"></pre>
+    <form><b>~/ $</b> <input aria-label="Terminal" autocomplete="off" spellcheck="false" autofocus></form>
+  </footer>
+  <script type="module" src="/main.js"></script>
+</body>
+</html>

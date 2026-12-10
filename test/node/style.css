@@ -1,0 +1,33 @@
+* { box-sizing: border-box }
+body {
+  margin: 0; background: #10191c; color: #d7e5e3;
+  font: 14px/1.65 ui-monospace, monospace;
+  display: grid; grid-template-rows: auto 1fr auto; min-height: 100dvh;
+}
+header, h2, main { border-bottom: 1px solid #314044 }
+header { display: flex; justify-content: space-between; align-items: center; padding: 16px 22px; font: 17px system-ui }
+small, h2, footer div { color: #9cacab }
+h2 { font: 12px system-ui; letter-spacing: .08em; margin: 0; padding: 12px 20px; text-transform: uppercase }
+main { display: grid; grid-template-columns: 160px 1.3fr 1fr }
+nav, section { min-width: 0; border-right: 1px solid #314044 }
+section { display: grid; grid-template-rows: auto 1fr }
+button, input, textarea { font: inherit; color: inherit; background: none; border: 0 }
+button { cursor: pointer; padding: 4px 8px }
+button:hover, button[aria-pressed=true] { background: #223837 }
+nav button { width: 100%; text-align: left; padding: 8px 20px }
+textarea, iframe { width: 100%; height: 100%; min-height: 360px; border: 0 }
+textarea { resize: none; padding: 20px; background: #152125; tab-size: 2 }
+iframe { background: #f5faf7 }
+footer { padding-bottom: 16px }
+footer > div, pre, form { margin: 0; padding: 0 20px }
+footer > div { margin-top: 8px }
+pre { height: 135px; overflow: auto; white-space: pre-wrap; font: inherit }
+pre div { color: #e4ecea }
+b, footer button, button[aria-pressed=true] { color: #81ebbe }
+.error { color: #ff998d }
+input { width: 85%; outline: none; caret-color: #81ebbe }
+@media (max-width: 760px) {
+  main { grid-template-columns: 1fr }
+  nav button { width: auto }
+  small { display: none }
+}

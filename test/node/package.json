@@ -1,0 +1,13 @@
+{
+  "name": "node-playground",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "vite",
+    "test": "playwright test"
+  },
+  "dependencies": {
+    "@rolldown/browser": "1.5.0",
+    "npm": "11.9.0"
+  }
+}
