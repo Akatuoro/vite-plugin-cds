@@ -335,3 +335,4 @@ express.Router = function Router() {
 
 export default express;
 export { express };
+export { express as 'module.exports' };

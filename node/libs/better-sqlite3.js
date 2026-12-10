@@ -27,4 +27,5 @@ const init = () => {
 globalThis.sqlite ??= init();
 const Database = globalThis.sqlite;
 export default Database;
-export { Database, Database as __esModule };
+export { Database };
+export { Database as 'module.exports' };

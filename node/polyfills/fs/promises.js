@@ -66,3 +66,4 @@ class InMemoryFSPromises {
 // Export the promise-based fs
 const fsPromises = new InMemoryFSPromises();
 export default fsPromises;
+export { fsPromises as 'module.exports' };

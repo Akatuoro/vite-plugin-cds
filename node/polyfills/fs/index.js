@@ -1,6 +1,10 @@
 export class InMemoryFS {
   constructor() {
     this.files = {};
+    // For detached method calls
+    for (const name of Object.getOwnPropertyNames(InMemoryFS.prototype)) {
+      if (name !== 'constructor') this[name] = this[name].bind(this);
+    }
   }
 
   // Create a minimal Stats-like object for stored files
@@ -100,3 +104,4 @@ globalThis.fs ??= new InMemoryFS();
 // Export the in-memory fs
 const fs = globalThis.fs;
 export default fs;
+export { fs as 'module.exports' };

@@ -17,22 +17,6 @@ const isPathInside = (p, dir) => {
   return relative && !relative.startsWith('..') && !path.isAbsolute(relative);
 };
 
-const rewriteRolldownReservedClassNames = (code) => {
-  // oxc (used by rolldown in Vite 8) rejects some identifier names in class declarations
-  return code
-    // class declarations: keep the identifier binding, drop the class name.
-    .replace(/^(\s*)class\s+(any|string|boolean|number)\b([^\{]*)\{/gm, '$1const $2 = class$3{ static get name() { return "$2" };')
-    // class expressions: `const X = class any {}` -> anonymous class expression.
-    .replace(/=(\s*)class\s+(any|string|boolean|number)\b([^\{]*)\{/g, '=$1class$3{ static get name() { return "$2" };');
-};
-
-const toCommonJS = `
-export var __toCommonJS = (mod) =>
-  __hasOwnProp.call(mod, \'module.exports\')
-    ? mod[\'module.exports\']
-    : __copyProps(__defProp(mod.default ?? {}, \'__esModule\', { value: true }), mod);
-`;
-
 /**
  * Vite plugin for importing `@sap/cds` and related packages.
  * @returns {import('vite').Plugin} Vite plugin object
@@ -63,13 +47,6 @@ export function capVite() {
     enforce: 'pre',
 
     async transform(code, id) {
-      // === modify vite / rolldown code for commonJS compat ===
-      if (id.includes('rolldown/runtime.js')) {
-        code = code.replace('export var __toCommonJS', toCommonJS + 'var __toCommonJSOld')
-        return { code }
-      }
-      // ======
-
       if (id.includes('/@sap/cds/lib/index.js')) {
         code = code.replace(
           /get test\(\) \{ return super\.test = require\('.*?cds-test\.js'\) \}/,
@@ -91,23 +68,18 @@ export function capVite() {
         }
       }
 
-      if (id.includes('SQLiteService.js')) {
+      if (id.endsWith('/@cap-js/sqlite/lib/SQLiteService.js')) {
         // init driver early, avoiding dynamic require later on
-        code = code.replace(/let sqlite.*/g, "let sqlite = require('better-sqlite3').default ?? require('better-sqlite3')");
+        code = code.replace(/let sqlite.*/g, "let sqlite = require('better-sqlite3')");
         return { code };
       }
 
       if (isPathInside(id, ccds)) {
-        code = rewriteRolldownReservedClassNames(code);
-
         code = `require("${resolve(__dirname + '/shims/preload-modules.js')}")\n` +
           `require("${resolve(__dirname + '/shims/load-cds-env.js')}")\n` +
           code;
 
         code = insertFileDir(code, id);
-
-        // Fix cjs / esm interop
-        code = code.replace("Object.assign (exports,require('fs'))", "require('fs').default ?? require('fs')");
 
         return { code, map: null };
       }

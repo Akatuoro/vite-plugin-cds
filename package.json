@@ -29,7 +29,9 @@
         "test:all": "for d in test/* test/**/build; do [ -d \"$d\" ] && playwright test --pass-with-no-tests -c \"$d\"; done"
     },
     "peerDependencies": {
-        "@sap/cds": ">=9"
+        "@sap/cds": ">=9",
+        "rolldown": ">=1.1.1",
+        "vite": ">=8"
     },
     "devDependencies": {
         "@playwright/test": "^1",
