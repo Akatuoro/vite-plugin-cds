@@ -1,3 +1,5 @@
+import { extract, fetchMetadata } from './registry.js'
+import crypto from '../../node/polyfills/crypto.js'
 import '../../node/shims/window-bootstrap.js'
 import { EventEmitter } from '../../node/polyfills/events.js'
 import manifest from 'npm/package.json'
@@ -18,39 +20,43 @@ export async function npm(args) {
       callback?.()
     },
   }
-  const events = new Map()
-  const process = {
-    version: 'v24.0.0', versions: { node: '24.0.0' }, platform: 'linux', arch: 'wasm32',
+  const process = Object.assign(new EventEmitter(), {
+    browser: true, umask: () => 0o022,
+    version: 'v24.0.0', versions: { node: '24.0.0' }, platform: 'browser', arch: 'wasm32',
     argv: ['/bin/node', '/npm/bin/npm-cli.js', ...args], execPath: '/bin/node',
-    env: { HOME: '/home', PATH: '/bin' }, cwd: () => '/home',
-    stdout: stdio, stderr: stdio, stdin: {}, nextTick: queueMicrotask,
-    on(name, fn) {
-      if (!events.has(name)) events.set(name, new Set())
-      events.get(name).add(fn)
+    cwd: () => '/home',
+    env: {
+      HOME: '/home', PATH: '/bin',
+      npm_config_ignore_scripts: 'true', npm_config_audit: 'false',
+      npm_config_update_notifier: 'false', npm_config_logs_max: '0',
     },
-    off(name, fn) { events.get(name)?.delete(fn) },
-    emit(name, ...args) { for (const fn of events.get(name) ?? []) fn(...args) },
+    stdout: stdio, stderr: stdio, stdin: {}, nextTick: queueMicrotask,
     exit(code = 0) {
       this.exitCode = code
       this.emit('exit', code)
     },
-  }
+  })
   // Keep npm's graceful-fs patches and CLI globals local to each invocation.
   const modules = {
     '/npm/package.json': manifest,
-    fs: { ...fs },
-    'fs/promises': { readFile: promises.readFile, stat: promises.lstat },
-    path: Object.assign(class extends path {}, { posix: path, delimiter: ':' }),
-    os: Object.assign(Object.create(os), {
-      type: () => 'Linux', release: () => '0', tmpdir: () => '/tmp',
-    }),
-    stream, process, buffer: { Buffer },
+    fs: { ...fs, constants: {}, promises },
+    'fs/promises': promises,
+    path, os, crypto, process,
+    stream: Object.assign(class extends EventEmitter {}, stream),
+    buffer: { Buffer },
     querystring: { parse: text => Object.fromEntries(new URLSearchParams(text)) },
     tty: { isatty: () => false },
-    events: Object.assign(EventEmitter, { EventEmitter }),
+    events: EventEmitter,
     url: { URL, URLSearchParams },
     util: { ...util, formatWithOptions: (_, ...args) => util.format(...args) },
-    // Loaded during startup, unused by --version.
+    // Arborist sizes its metadata cache from the heap limit. Use a fixed browser budget.
+    v8: { getHeapStatistics: () => ({ heap_size_limit: 256 * 1024 ** 2 }) },
+    'make-fetch-happen': fetchMetadata,
+    'browser-extract': extract,
+    // Imported by npm for features outside the browser playground.
+    worker_threads: { isMainThread: true },
+    http2: { constants: {} },
+    child_process: {}, assert: {}, zlib: {}, http: {}, https: {},
     string_decoder: {}, constants: {}, module: {},
   }
   const cli = load(id => {
@@ -58,6 +64,13 @@ export async function npm(args) {
     if (!(name in modules)) throw Error('Missing builtin ' + id)
     return modules[name]
   }, process, Buffer)
+  // Delegate registry name, scope, tag and version parsing to npm itself.
+  for (const spec of args.slice(1)) {
+    const parsed = cli.parseSpec(spec)
+    if (!parsed.registry || !parsed.name || spec.startsWith('-')) {
+      throw Error('Expected an npm registry package: ' + spec)
+    }
+  }
   await cli(process)
   return { text: output.trimEnd(), failed: Boolean(process.exitCode) }
 }

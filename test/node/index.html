@@ -12,7 +12,7 @@
     <nav>
       <h2>Files</h2>
       <button aria-pressed="true">index.js</button>
-      <button aria-pressed="false" hidden>bundle.js</button>
+      <div id="packages"></div>
     </nav>
     <section>
       <h2 id="filename">index.js</h2>
@@ -35,7 +35,7 @@ document.body.append(button)</textarea>
   </main>
   <footer>
     <h2>Terminal</h2>
-    <div>Try <button>npm --version</button> or <button>rolldown index.js</button></div>
+    <div>Try <button>npm --version</button> <button>npm i</button> <button>npm i is-number</button> <button>npm i is-odd</button> <button>npm i lodash-es</button> or <button>rolldown index.js</button></div>
     <pre role="log"></pre>
     <form><b>~/ $</b> <input aria-label="Terminal" autocomplete="off" spellcheck="false" autofocus></form>
   </footer>

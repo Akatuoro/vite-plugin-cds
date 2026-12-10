@@ -90,3 +90,14 @@ export function format(format, ...args) {
     }
   });
 }
+
+export function deprecate(fn, message) {
+  let warned = false;
+  return function (...args) {
+    if (!warned) {
+      warned = true;
+      console.warn(message);
+    }
+    return fn.apply(this, args);
+  };
+}

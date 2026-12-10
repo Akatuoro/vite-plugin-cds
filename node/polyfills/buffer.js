@@ -67,6 +67,13 @@ export class Buffer extends Uint8Array {
     if (encoding === 'hex') {
       return bytesToHex(this);
     }
+    if (encoding === 'base64') {
+      let binary = '';
+      for (let i = 0; i < this.length; i += 8192) {
+        binary += String.fromCharCode(...this.subarray(i, i + 8192));
+      }
+      return btoa(binary);
+    }
     if (encoding === 'utf-8' || encoding === 'utf8') {
       return textDecoder.decode(this);
     }

@@ -1,19 +1,45 @@
 const input = document.querySelector('input')
 const editor = document.querySelector('textarea')
 const log = document.querySelector('pre')
-const [entry, bundle] = document.querySelectorAll('nav button')
+const nav = document.querySelector('nav')
+const packages = document.querySelector('#packages')
 const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' })
-let source = editor.value
-let code
+const files = { 'index.js': editor.value }
+let active = 'index.js'
 
-editor.oninput = () => { source = editor.value }
-for (const file of [entry, bundle]) {
-  file.onclick = () => {
-    entry.setAttribute('aria-pressed', file === entry)
-    bundle.setAttribute('aria-pressed', file === bundle)
-    document.querySelector('#filename').textContent = file.textContent
-    editor.readOnly = file === bundle
-    editor.value = editor.readOnly ? code : source
+editor.oninput = () => { files[active] = editor.value }
+nav.onclick = event => {
+  const file = event.target.closest('button')
+  if (!file) return
+  active = file.dataset.path ?? file.textContent
+  nav.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false')
+  file.setAttribute('aria-pressed', 'true')
+  document.querySelector('#filename').textContent = active
+  editor.readOnly = active !== 'index.js'
+  editor.value = files[active]
+}
+
+function addFile(name) {
+  const button = document.createElement('button')
+  button.dataset.path = name
+  button.setAttribute('aria-pressed', 'false')
+  if (name.startsWith('node_modules/')) {
+    const dir = name.slice(0, name.lastIndexOf('/'))
+    let folder = [...packages.children].find(item => item.dataset.path === dir)
+    if (!folder) {
+      folder = document.createElement('details')
+      folder.dataset.path = dir
+      const summary = document.createElement('summary')
+      summary.textContent = dir
+      folder.append(summary)
+      packages.append(folder)
+    }
+    button.textContent = name.slice(dir.length + 1)
+    button.setAttribute('aria-label', name)
+    folder.append(button)
+  } else {
+    button.textContent = name
+    nav.insertBefore(button, packages)
   }
 }
 
@@ -27,11 +53,15 @@ function print(text, failed) {
 
 worker.onerror = event => print(event.message || 'Worker failed. Reload to restart.', true)
 worker.onmessage = ({ data }) => {
+  if (data.files) {
+    for (const name of Object.keys(data.files).sort()) if (!Object.hasOwn(files, name)) addFile(name)
+    Object.assign(files, data.files)
+    if (Object.hasOwn(data.files, active)) editor.value = files[active]
+  }
+  if (data.text === undefined) return
   print(data.text, data.failed)
-  if (data.code !== undefined) {
-    code = data.code
-    bundle.hidden = false
-    if (editor.readOnly) editor.value = code
+  const code = data.files?.['bundle.js']
+  if (code !== undefined) {
     document.querySelector('iframe').srcdoc = `
       <style>
         body { font: 16px system-ui; color: #172f2a; padding: 24px }
@@ -48,7 +78,7 @@ function run(command) {
   print('~/ $ ' + command)
   input.value = ''
   input.disabled = true
-  worker.postMessage({ command, source })
+  worker.postMessage({ command, source: files['index.js'] })
 }
 
 document.querySelector('form').onsubmit = event => {

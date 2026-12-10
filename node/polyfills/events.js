@@ -1,44 +1,55 @@
-export class EventEmitter extends EventTarget {
-    constructor() {
-        super();
-        const emitter = this;
-        this._listeners = new class ListenerMap extends Map {
+export class EventEmitter {
+  static EventEmitter = EventEmitter;
+  #events = new Map();
+  #maxListeners = 10;
 
-            get(event) {
-                if (!this.has(event)) {
-                    const listeners = [];
-                    this.set(event, listeners);
-                    emitter.addEventListener(event, async function (...args) {
-                        for (const listener of listeners) {
-                            await listener.call(this, ...args)
-                        }
-                    });
-                }
-                return super.get(event)
-            }
-        }();
-    }
-    emit(eventName, ...args) {
-        const event = new Event(eventName, { bubbles: true, cancelable: false });
-        this.dispatchEvent(event);
-    }
+  getMaxListeners() { return this.#maxListeners; }
+  setMaxListeners(limit) {
+    this.#maxListeners = limit;
+    return this;
+  }
 
-    on(eventName, cb) {
-        // TODO
-        this.addEventListener(eventName, cb)
-    }
+  #add(name, listener, prepend, once) {
+    if (!this.#events.has(name)) this.#events.set(name, []);
+    const listeners = this.#events.get(name);
+    const entry = { listener, once };
+    if (prepend) listeners.unshift(entry);
+    else listeners.push(entry);
+    return this;
+  }
 
-    once(eventName, cb) {
-        // TODO
-        this.addEventListener(eventName, cb, { once: true })
-    }
+  on(name, listener) { return this.#add(name, listener, false, false); }
+  addListener(name, listener) { return this.on(name, listener); }
+  once(name, listener) { return this.#add(name, listener, false, true); }
+  prependListener(name, listener) { return this.#add(name, listener, true, false); }
+  listeners(name) { return this.#events.get(name)?.map(entry => entry.listener) ?? []; }
+  listenerCount(name) { return this.#events.get(name)?.length ?? 0; }
 
-    prependListener(eventName, cb) {
-        this._listeners.get(eventName).unshift(cb)
-    }
+  removeListener(name, listener) {
+    const listeners = this.#events.get(name);
+    const index = listeners?.findLastIndex(entry => entry.listener === listener);
+    if (index >= 0) listeners.splice(index, 1);
+    return this;
+  }
 
-    listeners(eventName) {
-        return this._listeners.get(eventName)
-    }
+  off(name, listener) { return this.removeListener(name, listener); }
 
+  emit(name, ...args) {
+    const listeners = this.#events.get(name);
+    if (!listeners?.length) {
+      if (name === 'error') throw args[0] ?? new Error('Unhandled error');
+      return false;
+    }
+    for (const entry of [...listeners]) {
+      if (entry.once) {
+        const index = listeners.indexOf(entry);
+        if (index < 0) continue;
+        listeners.splice(index, 1);
+      }
+      entry.listener.apply(this, args);
+    }
+    return true;
+  }
 }
+
+export default EventEmitter;

@@ -17,11 +17,23 @@ function npmCli() {
       const bundle = await rolldown({
         input: join(npmRoot, 'lib/cli.js'),
         platform: 'node',
+        external: ['make-fetch-happen', 'browser-extract'],
         plugins: [{
           name: 'resolve-cli-entry',
           transform(code, id) {
+            // Keep pacote's manifest resolution and use Web Streams for tarballs.
+            if (id === join(npmRoot, 'node_modules/pacote/lib/index.js'))
+              return code + "\nmodule.exports.extract = require('browser-extract')"
+            // npm resolves aliases before dynamically loading the command module.
+            if (id === join(npmRoot, 'lib/npm.js')) {
+              return code.replace('return require(`./commands/${command}.js`)', `
+                if (command === 'install') return require('./commands/install.js')
+                throw new Error('Unsupported npm command ' + command)
+              `)
+            }
             if (id === join(npmRoot, 'lib/cli.js'))
-              return code.replace('require(cliEntry)', "require('./cli/entry.js')")
+              return code.replace('require(cliEntry)', "require('./cli/entry.js')") +
+                "\nmodule.exports.parseSpec = require('npm-package-arg')"
           },
         }],
       })

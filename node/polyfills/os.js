@@ -1,11 +1,13 @@
-class OS {
-  homedir() {
-    return '/home';
-  }
-}
+const os = {
+  homedir: () => '/home',
+  tmpdir: () => '/tmp',
+  type: () => 'Linux',
+  release: () => '0',
+  constants: { errno: {} },
+  cpus: () => Array.from({ length: globalThis.navigator?.hardwareConcurrency || 1 }, () => ({
+    model: 'Browser', speed: 0, times: { user: 0, nice: 0, sys: 0, idle: 0, irq: 0 },
+  })),
+};
 
-// Export the in-memory path module
-const os = new OS();
 export default os;
-
-export { os as 'module.exports' }
+export { os as 'module.exports' };

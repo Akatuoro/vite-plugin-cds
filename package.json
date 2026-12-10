@@ -45,5 +45,8 @@
     ],
     "license": "MIT",
     "author": "Johannes Vogt <johannes@vogt.codes>",
-    "homepage": "https://github.com/Akatuoro/vite-plugin-cds"
+    "homepage": "https://github.com/Akatuoro/vite-plugin-cds",
+    "dependencies": {
+        "@noble/hashes": "2.0.1"
+    }
 }

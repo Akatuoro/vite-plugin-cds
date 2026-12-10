@@ -1,4 +1,15 @@
 class Path {
+  static posix = Path
+  static delimiter = ':'
+  static win32 = {
+    sep: '\\',
+    isAbsolute: file => /^(?:[a-z]:)?[\\/]/i.test(file),
+  }
+
+  static isAbsolute(file) {
+    return file.startsWith('/');
+  }
+
   static sep = '/'
 
   // Join multiple path segments into one
