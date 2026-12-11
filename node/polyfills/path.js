@@ -11,6 +11,7 @@ class Path {
   }
 
   static sep = '/'
+  static cwd = '/'
 
   // Join multiple path segments into one
   static join(...segments) {
@@ -42,7 +43,7 @@ class Path {
 
   // Resolve a sequence of paths into an absolute path
   static resolve(...segments) {
-    let resolvedPath = [];
+    let resolvedPath = Path.cwd.split('/').filter(Boolean);
     for (const segment of segments) {
       if (segment.startsWith('/')) {
         resolvedPath = []; // Reset if an absolute path is encountered

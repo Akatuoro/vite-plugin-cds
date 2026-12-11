@@ -3,41 +3,83 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Node playground</title>
+  <meta name="color-scheme" content="dark">
+  <title>Node Playground</title>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <header><strong><b>◆</b> Node playground</strong><small>Browser worker · In-memory files</small></header>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-icon" aria-hidden="true">&gt;_</span>
+      <div><h1>Node Playground</h1><p>npm and Rolldown in the browser</p></div>
+    </div>
+    <div class="header-actions">
+      <span id="status" role="status"><i></i><span>Starting</span></span>
+      <button id="run" class="primary" type="button" disabled><span aria-hidden="true">▶</span> Run</button>
+    </div>
+  </header>
+  <div class="example-bar">
+    <label for="example">Example</label>
+    <select id="example"></select>
+    <button id="run-example" type="button" disabled>Run example<span aria-hidden="true"> ↗</span></button>
+    <p id="example-description"></p>
+  </div>
   <main>
-    <nav>
-      <h2>Files</h2>
-      <button aria-pressed="true">index.js</button>
-      <div id="packages"></div>
+    <nav aria-label="File explorer">
+      <h2>Explorer</h2>
+      <div id="files">
+        <div class="project-label"><span aria-hidden="true">⌄</span> playground</div>
+        <div id="project-files"></div>
+        <details id="dependencies" hidden>
+          <summary>node_modules</summary>
+          <div id="packages"></div>
+        </details>
+      </div>
     </nav>
-    <section>
-      <h2 id="filename">index.js</h2>
-      <textarea aria-label="Source code" spellcheck="false">const title = document.createElement('h1')
-title.textContent = 'Hello, browser!'
-document.body.append(title)
-
-const button = document.createElement('button')
-button.textContent = 'Click me'
-let count = 0
-button.onclick = () => {
-  button.textContent = 'Clicks: ' + ++count
-}
-document.body.append(button)</textarea>
+    <section class="editor-panel" aria-label="Editor">
+      <div class="panel-heading editor-heading">
+        <div class="editor-tab"><span id="file-type" aria-hidden="true">JS</span><h2 id="filename">index.js</h2></div>
+        <span id="editor-mode"></span>
+      </div>
+      <div class="editor-body">
+        <div id="line-numbers" aria-hidden="true"></div>
+        <textarea aria-label="Source code" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off"></textarea>
+      </div>
     </section>
-    <section>
-      <h2>Preview</h2>
-      <iframe title="Preview" sandbox="allow-scripts" srcdoc="<body style='font:16px system-ui;color:#52655e;padding:24px'>Run rolldown index.js to see your app.</body>"></iframe>
+    <section class="preview-panel" aria-label="Preview">
+      <div class="panel-heading preview-heading">
+        <h2><span aria-hidden="true">◈</span> Preview</h2>
+        <button id="cap-home" type="button" hidden>CAP home</button>
+        <span id="build-stats" aria-live="polite"></span>
+      </div>
+      <div class="preview-body">
+        <iframe title="Preview" sandbox="allow-scripts" hidden></iframe>
+        <div id="preview-empty">
+          <span class="preview-icon" aria-hidden="true">▶</span>
+          <h3>No preview yet</h3>
+          <p>Run a JavaScript or JSX file to see its output here.</p>
+        </div>
+      </div>
+      <div id="comparison" aria-live="polite" hidden></div>
     </section>
   </main>
   <footer>
-    <h2>Terminal</h2>
-    <div>Try <button>npm --version</button> <button>npm i</button> <button>npm i is-number</button> <button>npm i is-odd</button> <button>npm i lodash-es</button> or <button>rolldown index.js</button></div>
-    <pre role="log"></pre>
-    <form><b>~/ $</b> <input aria-label="Terminal" autocomplete="off" spellcheck="false" autofocus></form>
+    <div class="panel-heading terminal-heading"><h2><span aria-hidden="true">&gt;_</span> Terminal</h2><button id="clear" type="button">Clear</button></div>
+    <div class="terminal-body">
+      <div class="shortcuts" aria-label="Suggested commands">
+        <span>TRY</span>
+        <button type="button" data-command="npm --version">npm --version</button>
+        <button type="button" data-command="npm i">npm i</button>
+        <button type="button" data-command="npm i is-number">npm i is-number</button>
+        <button type="button" data-command="npm i is-odd">npm i is-odd</button>
+        <button type="button" data-command="npm i lodash-es">npm i lodash-es</button>
+        <button type="button" data-command="npm i react react-dom">npm i react react-dom</button>
+        <button type="button" data-command="rolldown index.js">rolldown index.js</button>
+        <button type="button" data-command="rolldown index.jsx">rolldown index.jsx</button>
+      </div>
+      <div role="log" tabindex="0" aria-label="Command output"></div>
+      <form><span id="prompt" aria-hidden="true">~/ $</span><input aria-label="Terminal" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Enter a command" disabled></form>
+    </div>
   </footer>
   <script type="module" src="/main.js"></script>
 </body>

@@ -1,10 +1,15 @@
+const availableParallelism = () => globalThis.navigator?.hardwareConcurrency || 1;
+
 const os = {
   homedir: () => '/home',
   tmpdir: () => '/tmp',
+  platform: () => globalThis.process?.platform || 'browser',
+  EOL: '\n',
+  availableParallelism,
   type: () => 'Linux',
   release: () => '0',
   constants: { errno: {} },
-  cpus: () => Array.from({ length: globalThis.navigator?.hardwareConcurrency || 1 }, () => ({
+  cpus: () => Array.from({ length: availableParallelism() }, () => ({
     model: 'Browser', speed: 0, times: { user: 0, nice: 0, sys: 0, idle: 0, irq: 0 },
   })),
 };
