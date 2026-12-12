@@ -10,5 +10,8 @@
     "@rolldown/browser": "1.5.0",
     "modern-tar": "0.8.7",
     "npm": "11.9.0"
+  },
+  "devDependencies": {
+    "ws": "^8.23.2"
   }
 }

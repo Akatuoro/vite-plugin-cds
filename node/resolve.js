@@ -21,12 +21,33 @@ function resolveFile(file) {
     const { main } = JSON.parse(fs.readFileSync(manifest, 'utf8'))
     if (main && path.resolve(file, main) !== file) return resolveFile(path.resolve(file, main))
   }
-  const index = path.join(file, 'index.js')
-  if (fs.statSync(index, { throwIfNoEntry: false })?.isFile()) return index
+  for (const name of ['index.js', 'index.json']) {
+    const index = path.join(file, name)
+    if (fs.statSync(index, { throwIfNoEntry: false })?.isFile()) return index
+  }
   throw Error('File not found: ' + file)
 }
 
-export function resolveId(id, importer, { kind, platform = 'browser' } = {}) {
+// A globally launched CLI can supply its bundled dependencies to the project.
+// Do not expose private dependencies of unrelated global packages.
+export function runtimeModulePaths(entry) {
+  const root = '/usr/local/lib/node_modules'
+  if (!entry.startsWith(root + '/')) return [root]
+  const parts = entry.slice(root.length + 1).split('/')
+  const name = parts.slice(0, parts[0].startsWith('@') ? 2 : 1).join('/')
+  return [path.join(root, name, 'node_modules'), root]
+}
+
+function* modulePaths(paths, fallback) {
+  for (const directory of paths) {
+    for (let parent = directory; parent !== '/'; parent = path.dirname(parent)) {
+      if (path.basename(parent) !== 'node_modules') yield path.join(parent, 'node_modules')
+    }
+  }
+  yield* fallback
+}
+
+export function resolveId(id, importer, { kind, platform = 'browser', paths, fallback = [] } = {}) {
   if (path.isAbsolute(id)) return resolveFile(id)
   if (id.startsWith('.')) return resolveFile(path.resolve(path.dirname(importer), id))
 
@@ -34,9 +55,8 @@ export function resolveId(id, importer, { kind, platform = 'browser' } = {}) {
   const name = parts.splice(0, id.startsWith('@') ? 2 : 1).join('/')
   const subpath = parts.length ? './' + parts.join('/') : '.'
   // Look for a private copy before falling back to a hoisted dependency.
-  for (let parent = path.dirname(importer); parent !== '/'; parent = path.dirname(parent)) {
-    if (path.basename(parent) === 'node_modules') continue
-    const dir = path.join(parent, 'node_modules', name)
+  for (const root of modulePaths(paths ?? [path.dirname(importer)], fallback)) {
+    const dir = path.join(root, name)
     const manifest = path.join(dir, 'package.json')
     if (!fs.existsSync(manifest)) continue
     const pkg = JSON.parse(fs.readFileSync(manifest, 'utf8'))
@@ -52,7 +72,7 @@ export function resolveId(id, importer, { kind, platform = 'browser' } = {}) {
       return resolveFile(path.join(dir, entry))
     }
     const main = platform === 'node' ? pkg.main : pkg.module || pkg.main
-    const entry = subpath === '.' ? main || 'index.js' : subpath
+    const entry = subpath === '.' ? main || '' : subpath
     return resolveFile(path.join(dir, entry))
   }
   throw Error('Package not installed: ' + name)

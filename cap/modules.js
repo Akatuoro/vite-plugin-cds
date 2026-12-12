@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { sqliteDriver, nodeSqliteDriver } from './sqlite.js';
 import { existsSync } from 'node:fs';
 import { resolve } from './helpers.js';
 
@@ -57,9 +58,8 @@ export function discoverModules(env, modules = []) {
 
   // SQLite selects its driver dynamically. Route the Node default to WASM.
   if ([...entries.values()].includes('@cap-js/sqlite')) {
-    if (!entries.has('better-sqlite3')) add('better-sqlite3');
-    const driver = '@cap-js/sqlite/lib/node-sqlite.js';
-    if (!entries.has(driver)) add(driver, entries.get('better-sqlite3'));
+    if (!entries.has(sqliteDriver)) add(sqliteDriver);
+    if (!entries.has(nodeSqliteDriver)) add(nodeSqliteDriver, entries.get(sqliteDriver));
   }
   // CAP runs with /home as its working directory, independently of Vite's root.
   return Object.fromEntries(Array.from(entries, ([id, file]) => [

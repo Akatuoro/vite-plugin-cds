@@ -41,6 +41,7 @@ export class Readable extends EventedStream {
         }
         readable.push(null);
       } catch (error) {
+        readable.errored = error;
         readable.emit('error', error);
         readable.push(null);
       }
@@ -82,25 +83,19 @@ export class Readable extends EventedStream {
   }
 
   async *[Symbol.asyncIterator]() {
-    const queue = [];
-    let ended = false;
-
-    const dataListener = this.on('data', (chunk) => queue.push(chunk));
-    const endListener = this.on('end', () => {
-      ended = true;
-    });
-
+    let wake;
+    const notify = () => wake?.();
+    const data = this.on('data', notify);
+    const end = this.on('end', notify);
     try {
-      while (!ended || queue.length > 0) {
-        if (queue.length === 0) {
-          await new Promise((resolve) => this.once('data', resolve));
-          continue;
-        }
-        yield queue.shift();
+      while (this.readable || this._buffer.length) {
+        if (this._buffer.length) yield this._buffer.shift();
+        else await new Promise(resolve => { wake = resolve; });
       }
+      if (this.errored) throw this.errored;
     } finally {
-      this.off('data', dataListener);
-      this.off('end', endListener);
+      this.off('data', data);
+      this.off('end', end);
     }
   }
 }
@@ -131,6 +126,8 @@ export class Transform extends Readable {
     this.push(null);
   }
 }
+
+export class PassThrough extends Transform {}
 
 export function pipeline(...streams) {
   if (streams.length === 0) throw new Error('Pipeline requires at least one stream');
@@ -198,4 +195,4 @@ export function pipeline(...streams) {
   return promise;
 }
 
-export default { Readable, Transform, pipeline };
+export default { Readable, Transform, PassThrough, pipeline };

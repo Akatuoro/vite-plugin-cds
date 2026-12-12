@@ -1,106 +1,5 @@
 import { EventEmitter } from 'events';
-
-class ResponseMock extends EventEmitter {
-  constructor() {
-    super();
-    this.statusCode = 200;
-    this.headers = {};
-    this.body = undefined;
-    this._chunks = [];
-    this.finished = false;
-  }
-
-  status(code) {
-    this.statusCode = code;
-    return this;
-  }
-
-  set(field, value) {
-    if (typeof field === 'string') {
-      this.headers[field.toLowerCase()] = value;
-    } else if (field && typeof field === 'object') {
-      for (const [k, v] of Object.entries(field)) {
-        this.headers[k.toLowerCase()] = v;
-      }
-    }
-    return this;
-  }
-
-  json(data) {
-    if (!this.headers['content-type']) {
-      this.headers['content-type'] = 'application/json';
-    }
-    return this.end(JSON.stringify(data));
-  }
-
-  send(data) {
-    if (data === undefined) return this.end('');
-
-    const isBuffer = data instanceof Buffer;
-    const isArrayBuffer = data instanceof ArrayBuffer;
-    const isView = ArrayBuffer.isView(data);
-
-    if (data === null) {
-      return this.end('null');
-    }
-
-    if (!isBuffer && !isArrayBuffer && !isView && typeof data === 'object') {
-      if (!this.headers['content-type']) {
-        this.headers['content-type'] = 'application/json';
-      }
-      return this.end(JSON.stringify(data));
-    }
-
-    if (!this.getHeader('content-type')) {
-      this.set('Content-Type', typeof data === 'string' ? 'text/html; charset=utf-8' : 'application/octet-stream');
-    }
-    return this.end(data);
-  }
-
-  end(data) {
-    if (data !== undefined) this.write(data);
-    this.body = this._collectBody();
-    this.finished = true;
-    this.emit('finish');
-    return this;
-  }
-
-  write(chunk) {
-    if (chunk === undefined || chunk === null) return this;
-    const bytes = chunk instanceof ArrayBuffer ? new Uint8Array(chunk)
-      : ArrayBuffer.isView(chunk) ? new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength) : null;
-    this._chunks.push(bytes ?? String(chunk));
-    return this;
-  }
-
-  writeHead(statusCode, headers = {}) {
-    this.statusCode = statusCode;
-    this.set(headers);
-    return this;
-  }
-
-  setHeader(name, value) { return this.set(name, value); }
-  getHeader(name) { return this.headers[name?.toLowerCase()]; }
-
-  get(name) { return this.getHeader(name); }
-  get headersSent() { return this.finished || this._chunks.length > 0; }
-  sendStatus(code) { return this.status(code).end(); }
-
-  _collectBody() {
-    if (this._chunks.length === 0) return this.body;
-    if (this._chunks.length === 1) return this._chunks[0];
-    if (this._chunks.every(chunk => typeof chunk === 'string')) return this._chunks.join('');
-    const encoder = new TextEncoder();
-    const chunks = this._chunks.map(chunk => typeof chunk === 'string' ? encoder.encode(chunk) : chunk);
-    const bytes = new Uint8Array(chunks.reduce((size, chunk) => size + chunk.length, 0));
-    let offset = 0;
-    for (const chunk of chunks) {
-      bytes.set(chunk, offset);
-      offset += chunk.length;
-    }
-    return bytes;
-  }
-}
+import { createVirtualServer, IncomingMessage, ServerResponse } from '../polyfills/http.js';
 
 function normalizePath(pathname = '/') {
   if (!pathname.startsWith('/')) return `/${pathname}`;
@@ -131,8 +30,15 @@ function matchPath(routePath, requestPath) {
   return { matched: true, params };
 }
 
-function mountedAt(path, mount) {
-  return mount === '/' || path === mount || path.startsWith(mount + '/');
+function mountMatcher(pattern) {
+  const mount = normalizePath(pattern).replace(/\/+$/, '') || '/';
+  if (!mount.includes('*')) {
+    return path => mount === '/' || path === mount || path.startsWith(mount + '/') ? mount : undefined;
+  }
+  const segments = mount.split('/').map(part =>
+    /^\*\w*$/.test(part) ? '.+' : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const regex = new RegExp('^' + segments.join('/') + '(?=/|$)');
+  return path => regex.exec(path)?.[0];
 }
 
 class MiniExpress {
@@ -143,14 +49,11 @@ class MiniExpress {
   }
 
   use(pathOrHandler, ...handlers) {
-    const hasPath = typeof pathOrHandler === 'string';
-    const path = hasPath ? normalizePath(pathOrHandler).replace(/\/+$/, '') || '/' : '/';
+    const paths = Array.isArray(pathOrHandler) ? pathOrHandler : [pathOrHandler];
+    const hasPath = typeof paths[0] === 'string';
+    const mounts = (hasPath ? paths : ['/']).map(mountMatcher);
     const fns = hasPath ? handlers : [pathOrHandler, ...handlers];
-
-    for (const fn of fns) {
-      const handler = this._mount(fn, path);
-      this.stack.push({ type: 'middleware', path, handler });
-    }
+    for (const handle of fns.flat(Infinity)) this.stack.push({ type: 'middleware', mounts, handle });
     return this;
   }
 
@@ -187,7 +90,7 @@ class MiniExpress {
 
   _addRoute(method, path, handlers) {
     const wrapped = handlers.map(h => this._wrap(h));
-    this.stack.push({ type: 'route', method, path: normalizePath(path), handlers: wrapped });
+    this.stack.push({ type: 'route', method, path: normalizePath(path), handle: wrapped[0], handlers: wrapped });
   }
 
   get(path, ...handlers) { this._addRoute('GET', path, handlers); return this; }
@@ -199,8 +102,8 @@ class MiniExpress {
   head(path, ...handlers) { this._addRoute('HEAD', path, handlers); return this; }
   all(path, ...handlers) { this._addRoute('ALL', path, handlers); return this; }
 
-  async handle(request = {}, res = new ResponseMock(), out) {
-    const response = res || new ResponseMock();
+  async handle(request = {}, res = new ServerResponse(), out) {
+    const response = res || new ServerResponse();
     request.method = (request.method || 'GET').toUpperCase();
     request.url ??= request.path || '/';
     const url = new URL(request.url, 'http://localhost');
@@ -249,8 +152,11 @@ class MiniExpress {
       if (!layer) return finalize(err);
 
       if (layer.type === 'middleware') {
-        if (!mountedAt(request.path, layer.path)) return next(err);
-        return this._runHandlers([layer.handler], request, response, next, err);
+        for (const match of layer.mounts) {
+          const base = match(request.path);
+          if (base) return this._runHandlers([this._mount(layer.handle, base)], request, response, next, err);
+        }
+        return next(err);
       }
 
       if (layer.type === 'route') {
@@ -307,13 +213,18 @@ class MiniExpress {
     await runner(err);
   }
 
-  listen(port, cb) {
-    const server = new EventEmitter();
-    server.listening = true;
-    server.request = async ({ url, method, headers }) => {
-      const response = await this.handle({ url, method, headers });
+  listen(port, ...args) {
+    const request = async ({ url, method, headers, body }) => {
+      const response = await this.handle({ url, method, headers, body });
       return { status: response.statusCode, headers: response.headers, body: response.body };
     };
+    const virtualServer = createVirtualServer(request);
+    if (virtualServer) return virtualServer.listen(port, ...args);
+
+    const cb = args.at(-1);
+    const server = new EventEmitter();
+    server.listening = true;
+    server.request = request;
     server.address = () => server.listening ? { address: 'localhost', port: Number(port) } : null;
     server.close = callback => {
       server.listening = false;
@@ -332,6 +243,8 @@ function express() {
 }
 
 express.application = {};
+express.request = IncomingMessage.prototype;
+express.response = ServerResponse.prototype;
 express.text = (options = {}) => {
   const encoding = options.encoding || 'utf-8';
 

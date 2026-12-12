@@ -75,3 +75,11 @@ test('pipeline resolves when the destination finishes', async () => {
   await promise;
   assert.deepStrictEqual(collected, ['HI', 'THERE', 'FINISHED']);
 });
+
+test('async iteration drains buffered data and finishes on empty streams', async () => {
+  const readable = new Readable();
+  readable.push('first');
+  readable.push(null);
+  assert.deepStrictEqual(await Array.fromAsync(readable), ['first']);
+  assert.deepStrictEqual(await Array.fromAsync(Readable.from([])), []);
+});

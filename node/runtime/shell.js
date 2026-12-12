@@ -4,7 +4,7 @@ import path from '../polyfills/path.js'
 const home = '/home'
 const operators = new Set(['&&', '>', '>>'])
 
-function tokenize(command) {
+function tokenize(command, env) {
   const tokens = []
   let word = ''
   let inWord = false
@@ -22,6 +22,11 @@ function tokenize(command) {
       if (++i === command.length) throw Error('Expected a character after backslash')
       if (quote === '"' && !'"\\$`\n'.includes(command[i])) word += '\\'
       word += command[i]
+      inWord = true
+    } else if (char === '$' && quote !== "'" && /^\w/.test(command[i + 1] ?? '')) {
+      const [name] = command.slice(i + 1).match(/^\w+/)
+      word += env[name] ?? ''
+      i += name.length
       inWord = true
     } else if (quote) {
       if (char === quote) quote = undefined
@@ -49,8 +54,8 @@ function tokenize(command) {
   return tokens
 }
 
-function parse(command) {
-  const tokens = tokenize(command)
+function parse(command, env) {
+  const tokens = tokenize(command, env)
   const commands = []
   let argv = []
   let redirects = []
@@ -97,7 +102,7 @@ function operands(command, args, allowed) {
   return { files, flags }
 }
 
-export function createShell(execute, initialCwd = home) {
+export function createShell(execute, initialCwd = home, env = {}) {
   let cwd = path.resolve(home, initialCwd)
   const absolute = file => path.resolve(cwd, file)
   const builtins = {
@@ -149,7 +154,7 @@ export function createShell(execute, initialCwd = home) {
       const output = []
       const result = { text: '', failed: false }
       try {
-        for (const { argv, redirects } of parse(command)) {
+        for (const { argv, redirects } of parse(command, env)) {
           let outputFile
           for (const { target, append } of redirects) {
             outputFile = absolute(target)

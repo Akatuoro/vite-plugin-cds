@@ -221,6 +221,11 @@ textarea::selection { background: #594687 }
   color: var(--accent);
   font: 700 13px var(--mono);
 }
+#origins:empty { display: none }
+#origins { padding: 8px 16px; border-bottom: 1px solid var(--line); max-height: 100px; overflow: auto }
+#origins a { display: block; color: #c7b5ff; font: 12px/1.7 var(--mono); overflow-wrap: anywhere }
+#origins a[aria-current] { color: var(--text); font-weight: 600 }
+#origins a::after { content: ' ↗' }
 .preview-body { position: relative; background: var(--paper); flex: 1; min-height: 0 }
 iframe { position: absolute; width: 100%; height: 100%; border: 0; display: block }
 #preview-empty {
@@ -260,14 +265,14 @@ iframe { position: absolute; width: 100%; height: 100%; border: 0; display: bloc
 
 footer { min-width: 0; border-top: 1px solid var(--line); background: #15141e }
 .terminal-heading { min-height: 37px; padding: 0 26px }
-#clear, #cap-home {
+#clear, #sign-out, #server-home {
   border: 0;
   background: none;
   padding: 3px 6px;
   color: var(--muted);
   font-size: 12px;
 }
-#clear:hover, #cap-home:hover { color: var(--text) }
+#clear:hover, #sign-out:hover, #server-home:hover { color: var(--text) }
 #build-stats:empty { display: none }
 .terminal-body { padding: 10px 26px 13px }
 .shortcuts {
@@ -338,3 +343,12 @@ input:focus-visible { box-shadow: inset 0 -1px #746391 }
   #status { font-size: 0; gap: 0 }
   .brand p { font-size: 10px }
 }
+
+#basic-auth { max-width: min(390px, 92vw); border: 1px solid var(--line); background: var(--panel); border-radius: 12px; padding: 22px }
+#basic-auth::backdrop { background: #07061299 }
+#basic-auth form { display: grid; gap: 14px; padding: 0; border: 0; font: 14px/1.5 var(--sans) }
+#basic-auth h2 { margin: 0; font-size: 18px }
+#basic-auth p { color: var(--muted); margin: 0; font-size: 13px }
+#basic-auth input { margin-top: 4px; background: var(--canvas); border: 1px solid var(--line); border-radius: 6px; padding: 7px }
+#basic-auth div { display: flex; justify-content: flex-end; gap: 12px }
+#basic-auth button[type=button] { border: 0; background: transparent }

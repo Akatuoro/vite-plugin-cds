@@ -30,6 +30,10 @@ export function createBetterSqlite3Like(sqlite3, {
       this._raw = false; // better-sqlite3: stmt.raw(true) => arrays instead of objects
     }
 
+    setReturnArrays(enabled) {
+      this._raw = !!enabled;
+    }
+
     raw(flag = true) {
       this._raw = !!flag;
       return this;

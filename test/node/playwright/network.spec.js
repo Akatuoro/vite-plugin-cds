@@ -1,0 +1,186 @@
+import { expect, test } from './registry.js'
+
+async function run(page, command) {
+  const terminal = page.getByLabel('Terminal')
+  await terminal.fill(command)
+  await terminal.press('Enter')
+  await expect(terminal).toBeEnabled({ timeout: 20000 })
+  return page.getByRole('log').locator('div').last().innerText()
+}
+
+async function node(page, source) {
+  await page.getByLabel('Source code').fill(source)
+  return run(page, 'node index.js')
+}
+
+test('Node and Express share virtual localhost with a client process and the preview', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByLabel('Terminal')).toBeEnabled()
+  const frame = page.locator('iframe[title="Preview"]')
+  const body = frame.contentFrame().locator('body')
+  const plain = `
+    import http from 'node:http'
+    const server = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/plain' })
+      res.end('Node ' + req.url)
+    })
+    server.listen(3000, () => console.log('ready', server.address().port))
+  `
+  expect(await node(page, plain)).toContain('ready 3000')
+  await expect(body).toHaveText('Node /')
+  const first = await frame.getAttribute('src')
+  expect(await node(page, `
+    const express = require('express')
+    const app = express()
+    app.get('/', (req, res) => res.send('Express home'))
+    app.get('/data', (req, res) => res.json({ value: 42 }))
+    app.post('/echo', express.text(), (req, res) => res.status(201).send(req.body))
+    app.listen(4000)
+  `)).toContain('listening on 4000')
+  await expect(body).toHaveText('Express home')
+  expect(await node(page, `
+    Promise.all([
+      fetch('http://localhost:3000/books?q=1').then(r => r.text()),
+      fetch('http://127.0.0.1:4000/data').then(r => r.json())
+    ]).then(([message, data]) => console.log(message, data.value))
+  `)).toBe('Node /books?q=1 42')
+  expect(await node(page, `
+    fetch('http://localhost:4000/echo', { method: 'POST', body: 'hello' })
+      .then(async r => console.log(r.status, await r.text()))
+  `)).toBe('201 hello')
+  expect(await run(page, 'preview 3000')).toContain('Previewing port 3000')
+  await expect(page.locator('#origins a[aria-current]')).toHaveAttribute('href', first)
+  await expect(body).toHaveText('Node /')
+  expect(await node(page, plain)).toContain('EADDRINUSE')
+  const ports = await run(page, 'ports')
+  const pid = ports.match(/(\d+)\s+3000\s/)[1]
+  expect(await run(page, 'kill ' + pid)).toContain('Stopped process')
+  expect(await node(page, "fetch('http://localhost:3000').catch(e => console.log(e.code))")).toBe('ECONNREFUSED')
+  expect(await node(page, plain)).toContain('ready 3000')
+  await expect(body).toHaveText('Node /')
+  expect(await page.evaluate(async url => (await fetch(url)).status, first)).toBe(410)
+  await run(page, 'preview 4000')
+  await expect(body).toHaveText('Express home')
+})
+
+test('one process can release an ephemeral port and keep another server alive', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByLabel('Terminal')).toBeEnabled()
+  const result = await node(page, `
+    const http = require('http')
+    const a = http.createServer((req, res) => {
+      if (req.url !== '/close') return res.end('open')
+      res.end('closing')
+      a.close()
+    })
+    a.listen(0, () => console.log('allocated', a.address().port))
+    const b = http.createServer((req, res) => {
+      res.end('still here')
+      if (req.url === '/stop') b.close()
+    })
+    b.listen(3001)
+  `)
+  const port = result.match(/allocated (\d+)/)[1]
+  expect(Number(port)).toBeGreaterThan(0)
+  await expect(page.locator('#origins a')).toHaveCount(2)
+  const client = url => node(page, `fetch('http://localhost:${url}').then(r => r.text()).then(console.log).catch(e => console.log(e.code))`)
+  expect(await client(port + '/close')).toBe('closing')
+  await expect(page.locator('#origins a')).toHaveCount(1)
+  expect(await client(port)).toBe('ECONNREFUSED')
+  expect(await client('3001/stop')).toBe('still here')
+  expect(await client(3001)).toBe('ECONNREFUSED')
+  expect(await run(page, 'ports')).not.toContain('index.js')
+  expect(await node(page, "fetch('https://example.org').catch(e => console.log(e.message))")).toContain('loopback')
+})
+
+test('a running server can compile a new module on its first request', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByLabel('Terminal')).toBeEnabled()
+  expect(await node(page, `
+    import http from 'node:http'
+    import fs from 'node:fs'
+    http.createServer(async (req, res) => {
+      fs.writeFileSync('handler.mjs', 'export default "loaded after startup"')
+      const handler = await import('./handler.mjs')
+      res.end(handler.default)
+    }).listen(3002)
+  `)).toContain('listening on 3002')
+  await expect(page.frameLocator('iframe[title="Preview"]').locator('body')).toHaveText('loaded after startup')
+})
+
+test('the isolated HTTP preview executes the server’s own JavaScript', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByLabel('Terminal')).toBeEnabled()
+  expect(await node(page, `
+    const http = require('http')
+    http.createServer((req, res) => {
+      if (req.url === '/app.js') {
+        res.setHeader('content-type','text/javascript')
+        return res.end('document.body.textContent += " external " + self.origin')
+      }
+      res.setHeader('content-type', 'text/html')
+      res.end('<body><script>document.body.textContent="inline"</script><script src="/app.js"></script></body>')
+    }).listen(3003)
+  `)).toContain('listening on 3003')
+  const link = page.locator('#origins a')
+  const origin = await link.textContent()
+  expect(origin).toMatch(/^http:\/\/3003-[a-f0-9]+\.localhost:/)
+  const frame = page.frameLocator('iframe[title="Preview"]')
+  await expect(frame.locator('body')).toHaveText('inline external ' + origin)
+  expect(await frame.locator('body').evaluate(() => {
+    try { return parent.document.title } catch (error) { return error.name }
+  })).toBe('SecurityError')
+  const opened = page.waitForEvent('popup')
+  await link.click()
+  const tab = await opened
+  await expect(tab.locator('body')).toHaveText('inline external ' + origin)
+  expect(await tab.evaluate(() => window.opener)).toBeNull()
+  await run(page, 'kill 1')
+  await expect(link).toHaveCount(0)
+  expect((await tab.reload()).status()).toBe(410)
+})
+
+test('Node programs can query SQLite without a toolkit or project dependency', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByLabel('Terminal')).toBeEnabled()
+  expect(await node(page, `
+    import { DatabaseSync } from 'node:sqlite'
+    const db = new DatabaseSync(':memory:')
+    db.exec('CREATE TABLE numbers(n INTEGER); INSERT INTO numbers VALUES (20),(22)')
+    const statement = db.prepare('SELECT sum(n) FROM numbers')
+    statement.setReturnArrays(true)
+    console.log(statement.get()[0])
+    db.close()
+  `)).toBe('42')
+})
+
+test('preview loads cross-origin scripts and supports redirects, XHR and binary fetch', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByLabel('Terminal')).toBeEnabled()
+  await node(page, `
+    require('http').createServer((req, res) => {
+      res.setHeader('content-type', 'text/javascript')
+      res.end('window.externalValue = 42')
+    }).listen(3005)
+  `)
+  const script = await page.locator('#origins a').getAttribute('href')
+  await node(page, `
+    const app = require('express')()
+    app.get('/', (req, res) => res.redirect(308, '/start'))
+    app.get('/start', (req, res) => res.send('<script src="${script}asset.js"></script><script type="module" src="/main.js"></script>'))
+    app.get('/main.js', (req, res) => res.set('content-type', 'text/javascript').send('document.body.textContent = window.externalValue'))
+    app.patch('/bytes', (req, res) => res.status(201).send(req.body))
+    app.delete('/item', (req, res) => res.sendStatus(204))
+    app.listen(3006)
+  `)
+  const body = page.frameLocator('iframe[title="Preview"]').locator('body')
+  await expect(body).toHaveText('42')
+  expect(await body.evaluate(async () => {
+    const response = await fetch('/bytes', { method: 'PATCH', body: new Uint8Array([0, 128, 255]) })
+    const xhr = new XMLHttpRequest()
+    const deleted = new Promise(resolve => { xhr.onload = () => resolve(xhr.status) })
+    xhr.open('DELETE', '/item')
+    xhr.send()
+    return [location.pathname, response.status, ...new Uint8Array(await response.arrayBuffer()), await deleted]
+  })).toEqual(['/start', 201, 0, 128, 255, 204])
+})

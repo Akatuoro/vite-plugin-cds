@@ -20,6 +20,10 @@ function bytesToHex(bytes) {
 export class Buffer extends Uint8Array {
   static from(value, encoding) {
     if (typeof value === 'string') {
+      if (encoding === 'base64' || encoding === 'base64url') {
+        const binary = atob(value.replace(/-/g, '+').replace(/_/g, '/'));
+        return new Buffer(Uint8Array.from(binary, char => char.charCodeAt(0)));
+      }
       if (encoding === 'hex') {
         return new Buffer(hexToBytes(value));
       }
@@ -63,7 +67,13 @@ export class Buffer extends Uint8Array {
     return buf;
   }
 
-  toString(encoding = 'utf-8') {
+  static byteLength(value, encoding) {
+    return typeof value === 'string' ? Buffer.from(value, encoding).length : value.byteLength;
+  }
+
+  toString(encoding = 'utf-8', start = 0, end = this.length) {
+    if (start !== 0 || end !== this.length) return this.subarray(Math.max(0, start), Math.max(0, end)).toString(encoding);
+    if (encoding === 'ascii') return Array.from(this, byte => String.fromCharCode(byte & 127)).join('');
     if (encoding === 'hex') {
       return bytesToHex(this);
     }

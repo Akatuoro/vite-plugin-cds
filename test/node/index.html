@@ -49,9 +49,11 @@
     <section class="preview-panel" aria-label="Preview">
       <div class="panel-heading preview-heading">
         <h2><span aria-hidden="true">◈</span> Preview</h2>
-        <button id="cap-home" type="button" hidden>CAP home</button>
+        <button id="sign-out" type="button" hidden>Sign out</button>
+        <button id="server-home" type="button" hidden>Server home</button>
         <span id="build-stats" aria-live="polite"></span>
       </div>
+      <div id="origins" aria-label="Server origins" aria-live="polite"></div>
       <div class="preview-body">
         <iframe title="Preview" sandbox="allow-scripts" hidden></iframe>
         <div id="preview-empty">
@@ -81,6 +83,15 @@
       <form><span id="prompt" aria-hidden="true">~/ $</span><input aria-label="Terminal" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Enter a command" disabled></form>
     </div>
   </footer>
+  <dialog id="basic-auth" aria-labelledby="auth-title">
+    <form method="dialog" autocomplete="off">
+      <h2 id="auth-title">Sign in to the preview</h2>
+      <p>Virtual server on port <strong></strong> requested HTTP Basic authentication. Use test credentials only. The running project receives them.</p>
+      <label>Username<input name="username" required pattern="[^:]+" autofocus></label>
+      <label>Password<input name="password" type="password" autocomplete="off"></label>
+      <div><button type="button">Cancel</button><button class="primary" value="login">Sign in</button></div>
+    </form>
+  </dialog>
   <script type="module" src="/main.js"></script>
 </body>
 </html>

@@ -47,6 +47,8 @@
     "author": "Johannes Vogt <johannes@vogt.codes>",
     "homepage": "https://github.com/Akatuoro/vite-plugin-cds",
     "dependencies": {
-        "@noble/hashes": "2.0.1"
+        "@noble/hashes": "2.0.1",
+        "es-module-lexer": "2.1.0",
+        "http-parser-js": "0.5.10"
     }
 }

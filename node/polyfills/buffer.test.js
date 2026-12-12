@@ -21,3 +21,8 @@ test('Buffer.isBuffer detects mock buffers', () => {
   assert.ok(Buffer.isBuffer(buf));
   assert.ok(!Buffer.isBuffer('ok'));
 });
+
+test('decodes Base64 credentials and arbitrary bytes', () => {
+  assert.strictEqual(Buffer.from('YWxpY2U6', 'base64').toString(), 'alice:');
+  assert.strictEqual(Buffer.from('/wA=', 'base64').toString('hex'), 'ff00');
+});

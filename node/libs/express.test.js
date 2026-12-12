@@ -97,3 +97,17 @@ test('express.send serializes objects to json', async () => {
   assert.strictEqual(res.body, '{"value":[]}');
   assert.strictEqual(res.getHeader('content-type'), 'application/json');
 });
+
+test('middleware accepts alternative wildcard paths and preserves unrelated routes', async () => {
+  const app = express();
+  app.use(['/app/webapp/catalog/*splat', '/app/webapp/*splat/catalog/*splat'], (req, res) => {
+    res.send([req.baseUrl, req.url, req.originalUrl].join(' '));
+  });
+  app.get('/catalog/Books', (_req, res) => res.send('books'));
+  for (const prefix of ['/app/webapp', '/app/webapp/nested']) {
+    const path = prefix + '/catalog/Books';
+    const response = await app.handle({ method: 'GET', url: path });
+    assert.strictEqual(response.body, path + ' / ' + path);
+  }
+  assert.strictEqual((await app.handle({ method: 'GET', url: '/catalog/Books' })).body, 'books');
+});

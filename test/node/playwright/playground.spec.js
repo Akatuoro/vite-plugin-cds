@@ -123,6 +123,57 @@ test('install direct and transitive dependencies and run them in the preview', a
   expect(afterUninstall.packages[''].dependencies).toEqual({ 'is-odd': expect.any(String) })
 })
 
+test('run global and project package binaries in the browser', async ({ page }) => {
+  test.setTimeout(60000)
+  await page.goto('/')
+  const file = name => page.locator(`button[data-path="${name}"]`)
+  const editor = page.getByLabel('Source code')
+  await file('package.json').click()
+  const manifest = JSON.parse(await editor.inputValue())
+  manifest.scripts = { ...manifest.scripts, 'check-semver': 'semver --help' }
+  await editor.fill(JSON.stringify(manifest))
+
+  await expect(await run(page, 'npx --version')).toHaveText(npm.version)
+  await expect(await run(page, 'echo "$PATH"')).toHaveText('/usr/local/bin:/bin')
+  await expect(await run(page, 'npm install -g semver@7.7.2')).toContainText('added 1 package')
+  await expect(await run(page, 'npm ls -g --depth=0')).toContainText('semver@7.7.2')
+  await expect(file('package-lock.json')).toHaveCount(0)
+  await expect(file('node_modules/semver/package.json')).toHaveCount(0)
+  expect(JSON.parse(await editor.inputValue())).toEqual(manifest)
+  await expect(await run(page, 'semver --help')).toContainText('SemVer 7.7.2')
+  await expect(await run(page, 'npm run check-semver')).toContainText('SemVer 7.7.2')
+  await file('index.js').click()
+  await editor.fill(`import { createRequire } from 'node:module'
+    import manifest from 'semver/package.json'
+    const require = createRequire(import.meta.url)
+    console.log(manifest.version, require('semver/package.json') === manifest)`)
+  await expect(await run(page, 'node index.js')).toContainText('7.7.2 true')
+
+  await expect(await run(page, 'npx --yes --package=semver@7.7.1 -c "semver --help"')).toContainText('SemVer 7.7.1')
+  await expect(file('node_modules/semver/package.json')).toHaveCount(0)
+  await expect(await run(page, 'npm install semver@7.7.1')).toContainText('added 1 package')
+  await page.context().setOffline(true)
+  await expect(await run(page, 'semver --help')).toContainText('SemVer 7.7.2')
+  await expect(await run(page, 'npm run check-semver')).toContainText('SemVer 7.7.1')
+  await expect(await run(page, 'node index.js')).toContainText('7.7.1 true')
+  await expect(await run(page, 'npx --offline semver --help')).toContainText('SemVer 7.7.1')
+  await expect(await run(page, 'semver --help')).toContainText('SemVer 7.7.2')
+  await expect(await run(page, 'mkdir -p nested/folder && cd nested/folder && npx --offline semver --help'))
+    .toContainText('SemVer 7.7.1')
+
+  const failure = await run(page, 'echo before && npx --offline semver invalid && echo unexpected')
+  await expect(failure).toHaveClass('error')
+  await expect(failure).toContainText('before')
+  await expect(failure).not.toContainText('unexpected')
+  await expect(await run(page, 'ports')).not.toContainText('semver')
+
+  await expect(await run(page, 'cd /home && npm uninstall semver')).toContainText('removed 1 package')
+  await expect(await run(page, 'semver --help')).toContainText('SemVer 7.7.2')
+  await expect(await run(page, 'npx --offline semver --help')).toContainText('SemVer 7.7.2')
+  await expect(await run(page, 'npm uninstall -g semver')).toContainText('removed 1 package')
+  await expect(await run(page, 'semver --help')).toHaveClass('error')
+})
+
 test('tree-shake lodash-es and rebuild offline', async ({ page }) => {
   await page.goto('/')
   await expect(await run(page, 'npm i lodash-es')).toContainText('added 1 package')
@@ -173,17 +224,23 @@ test('install React and run an editable JSX counter', async ({ page }) => {
 test('serve the real CAP preview and OData endpoints in the browser', async ({ page }) => {
   test.setTimeout(90000)
   await page.goto('/')
-  expect(await (await run(page, 'cds help')).innerText()).toContain('npm install @sap/cds-dk')
   await page.getByLabel('Example', { exact: true }).selectOption('cap')
   await page.getByRole('button', { name: 'Run example' }).click()
   const log = page.getByRole('log')
   await expect(log).toContainText('Successfully initialized CAP project', { timeout: 30000 })
   await expect(log).toContainText('"CatalogService.Books":')
   await expect(log).toContainText('server listening')
-  await expect(log).toContainText('CAP preview is available')
+  await expect(log).toContainText('HTTP preview is available')
   await expect(page.getByRole('button', { name: 'bookshop/srv/cat-service.cds' })).toHaveAttribute('aria-pressed', 'true')
 
   const frame = page.locator('iframe[title="Preview"]')
+  const exampleURL = await frame.getAttribute('src')
+  await expect(page.getByLabel('Terminal')).toBeEnabled()
+  const startup = await run(page, 'cds serve')
+  await expect(startup).toContainText('init from db/data/CatalogService.Books.csv')
+  await expect(startup).toContainText('successfully deployed to in-memory database')
+  await expect(startup).toContainText('HTTP preview is available')
+  await expect(frame).not.toHaveAttribute('src', exampleURL)
   const preview = frame.contentFrame()
   await expect(preview.getByText('Catalog Service', { exact: true })).toBeVisible()
   await preview.getByText('Catalog Service', { exact: true }).click()
@@ -205,7 +262,8 @@ test('serve the real CAP preview and OData endpoints in the browser', async ({ p
   }
 
   const metadataPath = await metadataLink.getAttribute('href')
-  const booksPath = await booksLink.getAttribute('href')
+  const viewer = new URL(await booksLink.getAttribute('href'), url)
+  const booksPath = new URL(viewer.searchParams.get('url')).pathname
   const [metadata, books] = await Promise.all([fetchCAP(metadataPath), fetchCAP(booksPath + '?$top=2')])
   expect(metadata).toMatchObject({ status: 200, type: 'application/xml', version: '4.0' })
   expect(metadata.body).toContain('<EntityType Name="Books">')
@@ -217,28 +275,38 @@ test('serve the real CAP preview and OData endpoints in the browser', async ({ p
     '@odata.context': expect.stringContaining('$metadata#Books'),
     value: [{ ID: 1, title: 'Wuthering Heights' }, { ID: 2, title: 'Jane Eyre' }],
   })
-  const stylesheet = await preview.locator('link[rel="stylesheet"]').getAttribute('href', { timeout: 5000 })
-  expect(await fetchCAP(stylesheet)).toMatchObject({ status: 200, type: 'text/css' })
+  for (const [direction, titles] of [
+    ['desc', ['The Raven', 'Eleonora']],
+    ['asc', ['Eleonora', 'The Raven']],
+  ]) {
+    const filtered = await fetchCAP(`${booksPath}?$filter=author eq 'Edgar Allan Poe'&$orderby=title ${direction}`)
+    expect(filtered.status, filtered.body).toBe(200)
+    expect(JSON.parse(filtered.body).value.map(({ title }) => title)).toEqual(titles)
+  }
+  await expect(preview.locator('link[rel="stylesheet"]')).toHaveAttribute('href', /\.cap\/index\.css/)
+  expect(await fetchCAP('.cap/index.css')).toMatchObject({ status: 200, type: 'text/css' })
+  const tableOpened = page.context().waitForEvent('page', { timeout: 5000 })
   await booksLink.press('Enter', { timeout: 5000 })
-  await expect(preview.locator('body')).toContainText('Wuthering Heights')
-  await page.getByRole('button', { name: 'CAP home' }).click()
+  const table = await tableOpened
+  await expect(table.locator('body')).toContainText('Wuthering Heights')
+  await table.close()
+  await page.getByRole('button', { name: 'Server home' }).click()
   await expect(preview.getByText('Catalog Service', { exact: true })).toBeVisible()
 
   const editor = page.getByLabel('Source code')
-  await page.getByRole('button', { name: 'package-lock.json', exact: true }).click()
-  const { packages } = JSON.parse(await editor.inputValue())
-  const installed = packages['node_modules/@sap/cds-dk']
+  await expect(page.getByRole('button', { name: 'package-lock.json', exact: true })).toHaveCount(0)
+  await expect(page.locator('button[data-path="node_modules/@sap/cds-dk/package.json"]')).toHaveCount(0)
   await page.context().setOffline(true)
-  const version = JSON.parse(await (await run(page, 'cds --version --json')).innerText())
+  const version = JSON.parse(await (await run(page, 'cd /home && cds --version --json && cd bookshop')).innerText())
   expect(version).toMatchObject({
-    '@sap/cds-dk': { version: installed.version },
+    '@sap/cds-dk (global)': { version: '10.2.1' },
     npm: { version: npm.version },
   })
   await expect(await run(page, 'cds help compile')).toContainText('Compiles the given models')
   await expect(await run(page, 'cds compile ./srv/cat-service.cds --to edmx')).toContainText('<EntityType Name="Books">')
   await page.getByRole('button', { name: 'bookshop/db/data/CatalogService.Books.csv' }).click()
   await editor.fill('ID,title,author\n6,Emma,Jane Austen\n')
-  await expect(await run(page, 'cds serve')).toContainText('CAP preview is available')
+  await expect(await run(page, 'cds serve')).toContainText('HTTP preview is available')
   const updatedURL = await frame.getAttribute('src')
   expect(updatedURL).not.toBe(url)
   const updated = await fetchCAP(booksPath, updatedURL)
@@ -263,3 +331,149 @@ test('run the Confetti and D3 examples from the picker', async ({ page }) => {
   await preview.getByRole('button', { name: 'Fri, 95 visits' }).press('Enter')
   await expect(preview.getByText('Fri · 95 visits')).toBeVisible()
 })
+
+test('serve a generated Node.js project with locally installed CAP plugins', async ({ page }) => {
+  test.setTimeout(90000)
+  await page.goto('/')
+  await run(page, 'npm install -g @sap/cds-dk@10.2.1')
+  await run(page, 'mkdir bookshop && cd bookshop')
+  await expect(await run(page, 'cds init --add tiny-sample,nodejs')).toContainText('Successfully initialized CAP project')
+  await expect(await run(page, 'npm i')).toContainText('added')
+  const startup = await run(page, 'cds serve')
+  await expect(startup).toContainText('HTTP preview is available')
+  await expect(startup).toContainText('init from db/data/CatalogService.Books.csv')
+  const preview = page.frameLocator('iframe[title="Preview"]')
+  await preview.getByText('Catalog Service', { exact: true }).click()
+  const books = await preview.getByRole('link', { name: /Books/ }).first().getAttribute('href')
+  const base = await page.locator('iframe[title="Preview"]').getAttribute('src')
+  const endpoint = new URL(books, base).searchParams.get('url')
+  expect(endpoint).toBe(new URL('odata/v4/catalog/Books', base).href)
+  const result = await page.evaluate(async url => (await fetch(url)).json(), endpoint + '?$top=1')
+  expect(result.value).toMatchObject([{ ID: 1, title: 'Wuthering Heights' }])
+})
+
+test('Node shares virtual modules across static and computed imports', async ({ page }) => {
+  await page.goto('/')
+  await run(page, 'mkdir -p lib')
+  await run(page, `echo 'export const answer = await Promise.resolve(42); export default import.meta.url' > lib/value.mjs`)
+  await run(page, `echo 'export { default, answer } from "./value.mjs"' > lib/index.mjs`)
+  await run(page, `echo 'module.exports = { label: "common" }' > lib/legacy.cjs`)
+  await page.getByLabel('Source code').fill(`
+    import path from 'node:path'
+    import url, { answer } from './lib/index.mjs'
+    import legacy, { label } from './lib/legacy.cjs'
+    const name = path.join('lib', 'value.mjs')
+    const value = await import('./' + name)
+    console.log(url, answer, legacy.label === label, value === await import(new URL(name, import.meta.url)))
+  `)
+  await expect(await run(page, 'node index.js')).toContainText('file:///home/lib/value.mjs 42 true true')
+  await run(page, `echo 'const file = "./value.mjs"; import(file).then(m => console.log("import(file)", m.answer))' > lib/start.cjs`)
+  await expect(await run(page, 'node lib/start.cjs')).toContainText('import(file) 42')
+})
+
+test('late plugins reuse live bindings and previously unused exports', async ({ page }) => {
+  await page.goto('/')
+  await run(page, `echo 'export let count = 0; export function increment() { count++ }' > state.mjs`)
+  await page.getByLabel('Source code').fill(`
+    import { count } from './state.mjs'
+    import fs from 'node:fs'
+    fs.writeFileSync('plugin.mjs', 'import * as state from "./state.mjs"; state.increment(); export { state }')
+    const name = './plugin.mjs'
+    const [a, b] = await Promise.all([import(name), import('./plugin.mjs')])
+    console.log(count, a === b, a.state === await import("./state.mjs"))
+  `)
+  for (let i = 0; i < 2; i++) {
+    await expect(await run(page, 'node index.js')).toContainText('1 true true')
+  }
+})
+
+test('ESM preserves static cycles and namespace identity across imports', async ({ page }) => {
+  await page.goto('/')
+  await run(page, `echo 'import { read } from "./b.mjs"; export const value = 42; export { read }' > a.mjs`)
+  await run(page, `echo 'import { value } from "./a.mjs"; export function read() { return value }' > b.mjs`)
+  await page.getByLabel('Source code').fill(`
+    import * as a from './a.mjs'
+    console.log(a.read(), a === await import('./a.mjs'))
+  `)
+  await expect(await run(page, 'node index.js')).toContainText('42 true')
+})
+
+test('runtime resolves conditional exports, file URLs and missing modules', async ({ page }) => {
+  await page.goto('/')
+  await run(page, 'mkdir -p node_modules/dual')
+  await run(page, `echo '{"type":"module","exports":{"import":"./esm.js","require":"./legacy.cjs"}}' > node_modules/dual/package.json`)
+  await run(page, `echo 'export default "esm"' > node_modules/dual/esm.js`)
+  await run(page, `echo 'module.exports = {}' > node_modules/dual/legacy.cjs`)
+  await page.getByLabel('Source code').fill(`
+    import { createRequire } from 'node:module'
+    import fs from 'node:fs'
+    const req = createRequire(import.meta.url)
+    const url = import.meta.resolve('dual')
+    const mod = await import('dual')
+    const missing = await import('./missing.mjs').catch(error => error.code)
+    const legacy = req('dual')
+    fs.writeFileSync('node_modules/dual/package.json', '{"exports":"./legacy.cjs"}')
+    console.log((await import('dual')).default === legacy, mod.default, mod === await import(url), mod !== await import(url + '?other'),
+      req('dual') === (await import('./node_modules/dual/legacy.cjs')).default, missing)
+  `)
+  await expect(await run(page, 'node index.js')).toContainText('true esm true true true ERR_MODULE_NOT_FOUND')
+})
+
+test('two static cycles keep separate live state when a plugin loads later', async ({ page }) => {
+  await page.goto('/')
+  await run(page, `echo 'import { read } from "./b.mjs"; export let count = 0; export function inc() { count++ } export { read }' > a.mjs`)
+  await run(page, `echo 'export { read } from "./c.mjs"' > b.mjs`)
+  await run(page, `echo 'import { count } from "./a.mjs"; export function read() { return count }' > c.mjs`)
+  await run(page, `echo 'import { read } from "./a.mjs"; import { scale } from "./e.mjs"; export const factor = 3; export function result() { return scale(read()) }' > d.mjs`)
+  await run(page, `echo 'import { factor } from "./d.mjs"; export function scale(x) { return x * factor }' > e.mjs`)
+  await run(page, `echo 'import { inc } from "./a.mjs"; inc(); export { result } from "./d.mjs"' > plugin.mjs`)
+  await page.getByLabel('Source code').fill(`
+    import { result } from './d.mjs'
+    const before = result()
+    const plugin = await import('./plugin.mjs')
+    console.log(before, result(), plugin.result === result)
+  `)
+  await expect(await run(page, 'node index.js')).toContainText('0 3 true')
+})
+
+for (const facet of ['sample', 'tiny-sample']) {
+  test(`serve the ${facet} using only the global toolkit`, async ({ page }) => {
+    test.setTimeout(90000)
+    await page.goto('/')
+    await expect(await run(page, 'npm i -g @sap/cds-dk')).toContainText('added')
+    await page.route('https://registry.npmjs.org/**', route => route.abort())
+    await expect(await run(page, `cds init bookshop --add nodejs,${facet}`)).toContainText('Successfully initialized CAP project')
+    await run(page, 'cd bookshop')
+    const startup = await run(page, 'cds serve')
+    await expect(startup).toContainText('HTTP preview is available')
+    await expect(startup).toContainText('successfully deployed to in-memory database')
+    const base = await page.locator('iframe[title="Preview"]').getAttribute('src')
+    const data = await page.evaluate(async url => (await fetch(url)).json(), new URL('odata/v4/catalog/Books?$top=1', base).href)
+    expect(data).toMatchObject({ value: [{ title: expect.any(String) }] })
+    if (facet !== 'sample') return
+
+    const frame = page.frameLocator('iframe[title="Preview"]')
+    const authors = new URL('odata/v4/admin/Authors', base).href
+    expect(await page.evaluate(async url => (await fetch(url)).status, authors)).toBe(401)
+    await expect(frame.locator('#webapps a')).toHaveCount(5)
+    await expect(frame.getByRole('link', { name: 'browse/webapp' })).toBeVisible()
+    await frame.getByText('Admin Service', { exact: true }).click()
+    await frame.locator('body').evaluate((_, url) => { location.href = url }, authors)
+    const dialog = page.getByRole('dialog')
+    await dialog.getByLabel('Username').fill('alice', { timeout: 5000 })
+    await dialog.getByRole('button', { name: 'Sign in' }).click()
+    await expect(frame.locator('body')).toContainText('Bront')
+    await page.getByRole('button', { name: 'Sign out' }).click()
+    expect(await page.evaluate(async url => (await fetch(url)).status, authors)).toBe(401)
+    const opened = page.context().waitForEvent('page', { timeout: 5000 })
+    const script = page.context().waitForEvent('request', request => request.url() === 'https://ui5.sap.com/resources/sap-ui-core.js')
+    await frame.getByRole('link', { name: 'browse/webapp' }).press('Enter')
+    const app = await opened
+    await expect(app.locator('script#sap-ui-bootstrap')).toHaveAttribute('src', 'https://ui5.sap.com/resources/sap-ui-core.js')
+    expect((await script).resourceType()).toBe('script')
+    if (process.env.PLAYGROUND_LIVE_UI5) {
+      await expect(app.getByText('Wuthering Heights', { exact: true }).first()).toBeVisible({ timeout: 30000 })
+      await expect(app.getByText('Jane Eyre', { exact: true }).first()).toBeVisible()
+    }
+  })
+}

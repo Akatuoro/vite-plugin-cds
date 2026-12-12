@@ -1,3 +1,7 @@
+import { commonJS, moduleLoader } from './modules.js'
+import * as httpCommon from '../polyfills/http-common.js'
+import * as http from '../polyfills/http.js'
+import { createNetwork } from './network.js'
 import express from '../libs/express.js'
 import fs from '../polyfills/fs/index.js'
 import promises from '../polyfills/fs/promises.js'
@@ -11,13 +15,32 @@ import * as stream from '../polyfills/stream.js'
 import * as streamConsumers from '../polyfills/stream/consumers.js'
 import * as streamPromises from '../polyfills/stream/promises.js'
 import crypto from '../polyfills/crypto.js'
-import { resolveId } from '../resolve.js'
+import { resolveId, runtimeModulePaths } from '../resolve.js'
 import { childProcess } from './child-process.js'
 
-// Executes in a disposable browser worker. Only virtual files cross the boundary.
-self.onmessage = async ({ data: { files, directories, cwd, args = [], entry, script, code, environment, subprocess } }) => {
+// Each sandbox gets its own filesystem snapshot and virtual network connection.
+self.onmessage = async ({ data: { files, directories, symlinks, modes, cwd, args = [], entry, environment, subprocess, networkPort, sqlite } }) => {
   const output = []
-  const write = value => output.push(String(value))
+  let background = false
+  const write = value => {
+    if (background) postMessage({ output: String(value) })
+    else output.push(String(value))
+  }
+  const network = createNetwork(networkPort, () => {
+    if (background && !network.active) {
+      // Allow close callbacks to rebind before releasing the process.
+      setTimeout(() => {
+        if (!network.active) postMessage({ exited: true })
+      }, 0)
+    }
+  })
+  http.setNetwork(network)
+  self.fetch = network.fetch
+  self.onunhandledrejection = event => {
+    event.preventDefault()
+    const error = event.reason
+    postMessage({ failed: true, text: output.join('') + (error?.stack || String(error)) })
+  }
   const env = new Proxy({ HOME: '/home', NODE_ENV: 'production', ...environment }, {
     set(target, name, value) {
       return Reflect.set(target, name, String(value))
@@ -27,20 +50,37 @@ self.onmessage = async ({ data: { files, directories, cwd, args = [], entry, scr
     console[level] = (...values) => write(values.map(value => value instanceof Error ? value.stack : util.inspect(value)).join(' ') + '\n')
   }
   const proc = Object.assign(new EventEmitter(), {
+    exit(code = proc.exitCode ?? 0) {
+      postMessage(result(code))
+      self.close()
+      throw Error('Process exited')
+    },
     cwd: () => cwd, argv: ['/bin/node', entry, ...args], execPath: '/bin/node',
     browser: true, platform: 'browser', version: 'v24.0.0', versions: { node: '24.0.0' },
     env, stdin: { isTTY: false }, stdout: { write }, stderr: { write },
     nextTick: (fn, ...args) => queueMicrotask(() => fn(...args)),
   })
+  // The sandbox lifetime follows its network resources. Timers don't hold it
+  // open, but Node libraries expect chainable handles that clearTimeout accepts.
+  for (const name of ['setTimeout', 'setInterval']) {
+    const schedule = self[name].bind(self)
+    self[name] = (...args) => {
+      const id = schedule(...args)
+      return { ref() { return this }, unref() { return this }, valueOf() { return id } }
+    }
+  }
   Object.assign(self, { process: proc, global: self, Buffer, setImmediate: setTimeout, clearImmediate: clearTimeout })
   fs.files = Object.assign(Object.create(null), files)
   fs.directories = new Set(directories)
+  fs.symlinks = Object.assign(Object.create(null), symlinks)
+  fs.modes = Object.assign(Object.create(null), modes)
   fs.cwd = cwd
   path.cwd = cwd
   fs.promises = promises
   express.static = root => {
     const directory = path.resolve(root)
-    const types = { '.css': 'text/css', '.html': 'text/html', '.ico': 'image/x-icon', '.js': 'text/javascript', '.svg': 'image/svg+xml' }
+    const types = { '.css': 'text/css', '.html': 'text/html', '.ico': 'image/x-icon', '.js': 'text/javascript',
+      '.mjs': 'text/javascript', '.json': 'application/json', '.xml': 'application/xml', '.properties': 'text/plain', '.svg': 'image/svg+xml' }
     return (req, res, next) => {
       if (req.method !== 'GET' && req.method !== 'HEAD') return next()
       const file = fs.statSync(directory, { throwIfNoEntry: false })?.isFile()
@@ -51,10 +91,11 @@ self.onmessage = async ({ data: { files, directories, cwd, args = [], entry, scr
       return res.send(fs.readFileSync(file))
     }
   }
-  const resolution = { kind: 'require-call', platform: 'node' }
+  const resolution = { platform: 'node', fallback: runtimeModulePaths(entry) }
+  const children = childProcess(subprocess)
   const builtins = {
     express, fs, 'fs/promises': promises, path, os, util, crypto, async_hooks: asyncHooks,
-    child_process: childProcess(subprocess),
+    child_process: children,
     https: {
       get() { throw Error('HTTPS requests are unavailable in the browser runtime') },
     },
@@ -62,14 +103,9 @@ self.onmessage = async ({ data: { files, directories, cwd, args = [], entry, scr
       createInterface() { throw Error('Interactive terminal input is unavailable in the browser runtime') },
     },
     'stream/promises': streamPromises, 'stream/consumers': streamConsumers,
-    // CAP loads its HTTP adapters even when services are queried directly.
-    _http_common: {
-      parsers: {
-        alloc() { throw Error('HTTP multipart parsing is unavailable in the browser runtime') },
-      },
-    },
+    _http_common: httpCommon,
     'timers/promises': { setTimeout: (ms, value) => new Promise(resolve => setTimeout(resolve, ms, value)) },
-    http: { STATUS_CODES: { 200: 'OK', 201: 'Created', 204: 'No Content', 400: 'Bad Request', 404: 'Not Found', 500: 'Internal Server Error' } },
+    http,
     querystring: { parse: value => Object.fromEntries(new URLSearchParams(value)), stringify: value => new URLSearchParams(value).toString() },
     timers: { setTimeout, clearTimeout, setInterval, clearInterval, setImmediate, clearImmediate },
     events: EventEmitter, stream, buffer: { Buffer }, process: proc, perf_hooks: { performance },
@@ -83,37 +119,29 @@ self.onmessage = async ({ data: { files, directories, cwd, args = [], entry, scr
     },
   }
   const cache = Object.create(null)
+  let mainModule
   function createRequire(parent) {
     function resolve(id, options) {
       if (Object.hasOwn(builtins, id.replace(/^node:/, ''))) return id
       try {
-        if (options?.paths && !path.isAbsolute(id) && !id.startsWith('.')) {
-          for (const directory of options.paths) {
-            try {
-              return resolveId(id, path.join(directory, 'index.js'), resolution)
-            } catch (error) {
-              if (!error.message.startsWith('Package not installed: ')) throw error
-            }
-          }
-          throw Error('Package not installed: ' + id)
-        }
-        return resolveId(id, parent, resolution)
+        return resolveId(id, parent, { ...resolution, kind: 'require-call', paths: options?.paths })
       } catch (error) {
         throw Object.assign(error, { code: 'MODULE_NOT_FOUND' })
       }
     }
-    function require(id) {
+    function require(id, isMain = false) {
       const file = resolve(id)
       const builtin = file.replace(/^node:/, '')
       if (Object.hasOwn(builtins, builtin)) return builtins[builtin]
       if (cache[file]) return cache[file].exports
-      const mod = cache[file] = { filename: file, id: file, exports: {}, parent: cache[parent] ?? { filename: parent }, require: createRequire(file) }
+      const mod = cache[file] = { filename: file, id: file, exports: {}, parent: isMain ? null : cache[parent] ?? { filename: parent }, require: createRequire(file) }
+      if (isMain) mainModule = mod
       try {
         const source = fs.readFileSync(file, 'utf8')
         if (file.endsWith('.json')) mod.exports = JSON.parse(source)
         else {
           const fn = new Function('module', 'exports', 'require', '__filename', '__dirname',
-            source.replace(/^#![^\n]*/, '') + '\n//# sourceURL=' + encodeURI(file))
+            commonJS(source.replace(/^#![^\n]*/, '')) + '\n//# sourceURL=' + encodeURI(file))
           fn.call(mod.exports, mod, mod.exports, mod.require, file, path.dirname(file))
         }
         return mod.exports
@@ -122,39 +150,43 @@ self.onmessage = async ({ data: { files, directories, cwd, args = [], entry, scr
         throw error
       }
     }
-    return Object.assign(require, { resolve, cache })
+    Object.defineProperty(require, 'main', { get: () => mainModule })
+    return Object.assign(require, { resolve, cache, import: id => modules.load(parent, id) })
   }
-  try {
-    self.require = createRequire(entry || path.join(cwd, 'index.js'))
-    let server
-    if (script) {
-      const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor
-      server = await new AsyncFunction('require', script)(self.require)
-    } else {
-      const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }))
-      await import(/* @vite-ignore */ url)
-    }
+  const modules = moduleLoader(builtins, createRequire, resolution)
+  function result(code) {
     const changes = Object.fromEntries(Object.entries(fs.files).filter(([name, value]) => files[name] !== value))
     const removed = Object.keys(files).filter(name => !Object.hasOwn(fs.files, name))
-    const listening = Boolean(server?.listening && server.request && !proc.exitCode)
-    if (listening) {
-      // Reuse the CAP runtime while keeping per-request context isolated.
-      let queue = Promise.resolve()
-      self.onmessage = ({ data: request, ports: [reply] }) => {
-        if (!reply) return
-        queue = queue.then(async () => {
-          try {
-            reply.postMessage(await server.request(request))
-          } catch (error) {
-            reply.postMessage({ status: 500, body: String(error) })
-          } finally {
-            reply.close()
-            output.length = 0
-          }
-        })
+    return {
+      text: output.join(''), exitCode: Number(code), failed: Boolean(Number(code)),
+      changes, removed, symlinks: fs.symlinks, modes: fs.modes, directories: [...fs.directories],
+    }
+  }
+
+  try {
+    if (sqlite) {
+      const url = URL.createObjectURL(new Blob([sqlite.source], { type: 'text/javascript' }))
+      try {
+        const { createSqliteDriver } = await import(/* @vite-ignore */ url)
+        const driver = createSqliteDriver(sqlite.wasmBinary)
+        const DatabaseSync = await driver.initialized
+        builtins.sqlite = { DatabaseSync }
+        builtins['better-sqlite3'] = driver
+      } finally {
+        URL.revokeObjectURL(url)
       }
     }
-    postMessage({ listening, text: output.join(''), failed: Boolean(proc.exitCode), changes, removed, directories: [...fs.directories] })
+    self.require = createRequire(entry)
+    await modules.run(entry)
+    // A listener can be pending even when the entry point returned undefined.
+    do {
+      await modules.idle()
+      await children.idle()
+      await network.idle()
+    } while (children.active)
+    background = network.active && !proc.exitCode
+    postMessage({ ...result(proc.exitCode ?? 0), listening: background })
+    output.length = 0
   } catch (error) {
     postMessage({ text: output.join('') + (error.stack || error.message || String(error)), failed: true })
   }

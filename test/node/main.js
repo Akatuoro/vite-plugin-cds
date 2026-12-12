@@ -1,6 +1,6 @@
+import { httpFrame } from './http-frame.js'
 import { examples, exampleSources } from './examples.js'
 import { execute } from './execute.js'
-import { publishCAP } from './cap-preview.js'
 
 const input = document.querySelector('input')
 const editor = document.querySelector('textarea')
@@ -14,7 +14,8 @@ const runExampleButton = document.querySelector('#run-example')
 const status = document.querySelector('#status')
 const lineNumbers = document.querySelector('#line-numbers')
 const preview = document.querySelector('iframe')
-const capHome = document.querySelector('#cap-home')
+const server = httpFrame(preview)
+const serverHome = document.querySelector('#server-home')
 const comparison = document.querySelector('#comparison')
 const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' })
 
@@ -153,7 +154,8 @@ function print(text, style) {
 }
 
 function showPreview(code, stats) {
-  capHome.hidden = true
+  server.reset()
+  serverHome.hidden = true
   preview.setAttribute('sandbox', 'allow-scripts')
   preview.removeAttribute('src')
   preview.srcdoc = `<!doctype html>
@@ -189,11 +191,7 @@ worker.onerror = event => {
 worker.onmessage = async ({ data }) => {
   if (data.execute) {
     try {
-      const { session, ...result } = await execute(data.execute, data.subprocess)
-      if (session) {
-        result.previewURL = await publishCAP(session)
-        result.text += 'CAP preview is available in this tab.\n'
-      }
+      const result = await execute(data.execute, data.subprocess, print, worker)
       worker.postMessage({ executionResult: result })
     } catch (error) {
       worker.postMessage({ executionResult: { text: error.message, failed: true } })
@@ -217,10 +215,8 @@ worker.onmessage = async ({ data }) => {
   }
   if (data.previewURL) {
     comparison.hidden = true
-    preview.setAttribute('sandbox', 'allow-same-origin')
-    preview.removeAttribute('srcdoc')
-    preview.src = data.previewURL
-    capHome.hidden = false
+    server.open(data.previewURL)
+    serverHome.hidden = false
     preview.hidden = false
     document.querySelector('#preview-empty').hidden = true
     document.querySelector('#build-stats').textContent = ''
@@ -234,7 +230,7 @@ worker.onmessage = async ({ data }) => {
   }
 }
 
-capHome.addEventListener('click', () => { preview.src = preview.src })
+serverHome.addEventListener('click', server.home)
 
 function send(command) {
   print(prompt() + ' ' + command, 'command')

@@ -1,9 +1,16 @@
+import { compile } from './compiler.js'
 import { createShell } from '../../node/runtime/shell.js'
-import { cds } from './cap.js'
+import { resolveExecutable } from '../../node/runtime/executable.js'
 import fs from '../../node/polyfills/fs/index.js'
 import path from '../../node/polyfills/path.js'
 import { resolveId } from '../../node/resolve.js'
-import { npm } from './npm.js'
+import { initializeNpm, npmEntry, npxEntry, runNpm } from './npm.js'
+
+const terminalEnv = { HOME: '/home', PATH: '/usr/local/bin:/bin', NODE_ENV: 'development', CDS_FEATURES_LIVE_RELOAD: 'false' }
+for (const program of ['node', 'rolldown']) {
+  fs.writeFileSync('/bin/' + program, '# built into the playground runtime')
+  fs.chmodSync('/bin/' + program, 0o755)
+}
 
 const manifest = {
   name: 'playground', version: '1.0.0', private: true,
@@ -20,7 +27,7 @@ function snapshot() {
   return files
 }
 
-function memoryPlugin(node) {
+function memoryPlugin() {
   const effects = new Map()
   function sideEffects(dir) {
     if (dir === '/' || path.basename(dir) === 'node_modules') return
@@ -37,9 +44,6 @@ function memoryPlugin(node) {
   return {
     name: 'memory',
     resolveId(id, importer, options) {
-      if (node && (id.startsWith('node:') || ['fs', 'fs/promises', 'path', 'buffer', 'os', 'util', 'events', 'crypto', 'stream', 'process'].includes(id))) {
-        return { id, external: true }
-      }
       return resolveId(id, importer, options)
     },
     load(id) {
@@ -50,7 +54,7 @@ function memoryPlugin(node) {
   }
 }
 
-async function bundle(entry, node = false) {
+async function bundle(entry) {
   const { rolldown } = await import('@rolldown/browser')
   const build = await rolldown({
     input: entry,
@@ -58,10 +62,10 @@ async function bundle(entry, node = false) {
       jsx: 'react-jsx',
       define: { 'process.env.NODE_ENV': '"production"' },
     },
-    plugins: [memoryPlugin(node)],
+    plugins: [memoryPlugin()],
   })
   try {
-    const { output } = await build.generate({ format: node ? 'cjs' : 'es', codeSplitting: false })
+    const { output } = await build.generate({ format: 'es', codeSplitting: false })
     const { code, moduleIds } = output[0]
     return { code, modules: moduleIds.length }
   } finally {
@@ -91,7 +95,7 @@ async function execute(payload, runSubprocess) {
     result = await new Promise(resolve => {
       finishProcess = resolve
       postMessage({
-        execute: { ...payload, files: fs.files, directories: [...fs.directories] },
+        execute: payload.control ? payload : { ...payload, files: fs.files, directories: [...fs.directories], symlinks: fs.symlinks, modes: fs.modes },
         subprocess: channel?.port2,
       }, channel ? [channel.port2] : [])
     })
@@ -102,14 +106,17 @@ async function execute(payload, runSubprocess) {
     for (const file of result.removed) delete fs.files[file]
     Object.assign(fs.files, result.changes)
     fs.directories = new Set(result.directories)
+    fs.symlinks = Object.assign(Object.create(null), result.symlinks)
+    fs.modes = Object.assign(Object.create(null), result.modes)
   }
-  return { text: result.text, failed: result.failed, previewURL: result.previewURL }
+  return { text: result.text, failed: result.failed, exitCode: result.exitCode, previewURL: result.previewURL }
 }
 
-// CDS version uses the shell to query npm. Run only these read-only commands,
-// directly against the same virtual project, without invoking a host shell.
-function cdsSubprocess(command, cwd) {
-  if (command === 'command -v npm') return { text: '/bin/npm' }
+// Allow read-only package queries against the virtual project without a host shell.
+function queryPackageManager(command, cwd, env) {
+  const entry = resolveExecutable('npm', cwd, env)
+  if (entry !== npmEntry) throw Error('Global npm is unavailable')
+  if (command === 'command -v npm') return { text: '/usr/local/bin/npm' }
   if (typeof command === 'string') {
     const [program, ...args] = command.trim().split(/\s+/)
     if (program === 'npm' && (
@@ -117,30 +124,35 @@ function cdsSubprocess(command, cwd) {
       args.length === 2 && args[0] === 'root' && ['--local', '--global'].includes(args[1]) ||
       args[0] === 'ls' && args[1] === '-lp' &&
         args.slice(2).every(arg => /^--(?:depth=\d+|omit=(?:dev|optional|peer))$/.test(arg))
-    )) return npm(args, { cwd })
+    )) return runNpm(entry, args, { cwd, env })
   }
   throw Error('This subprocess command is unavailable in the playground')
 }
 
-function commands(depth = 0) {
+function commands(env, depth = 0) {
   return async ([program, ...args], cwd) => {
-    switch (program) {
-      case 'npm': {
+    if (['ports', 'kill', 'preview'].includes(program)) return execute({ control: program, args })
+    if (program === 'help') return { text: 'pwd  ls  cd  mkdir  cat  echo  rm  node  ports  preview <port>  kill <pid>  rolldown  npm  npx\n' }
+    const executable = resolveExecutable(program, cwd, env)
+    if (!executable) throw Error(program + ': command not found')
+    switch (executable) {
+      case npmEntry:
+      case npxEntry: {
         if (depth > 5) throw Error('Package script recursion limit reached')
         let built
-        const { text, failed } = await npm(args, {
-          cwd,
-          async runScript(command, directory) {
-            const script = await createShell(commands(depth + 1), directory || cwd).run(command)
+        const result = await runNpm(executable, args, {
+          cwd, env,
+          async runScript(command, directory, childEnv) {
+            const script = await createShell(commands(childEnv, depth + 1), directory || cwd, childEnv).run(command)
             if (script.preview !== undefined || script.previewURL) {
               built = { preview: script.preview, previewURL: script.previewURL, stats: script.stats }
             }
             return script
           },
         })
-        return { ...built, failed, text: text + '\n' }
+        return { ...built, failed: result.failed, exitCode: result.exitCode, text: result.text + '\n' }
       }
-      case 'rolldown': {
+      case '/bin/rolldown': {
         const [input, flag, output = 'bundle.js'] = args
         if (!input || !(args.length === 1 || (args.length === 3 && ['-o', '--file'].includes(flag)))) {
           throw Error('Usage: rolldown <entry> [-o <output>]')
@@ -154,24 +166,36 @@ function commands(depth = 0) {
         const text = `Built ${output} · ${stats.bytes} bytes · ${modules} module${modules === 1 ? '' : 's'}\n`
         return { text, preview: code, stats }
       }
-      case 'node': {
+      case '/bin/node': {
         const [input, ...argv] = args
         if (!input) throw Error('Usage: node <file>')
-        if (input === '-v' || input === '--version') return { text: process.version + '\n' }
+        if (input === '-v' || input === '--version') return { text: 'v24.0.0\n' }
         const entry = path.resolve(cwd, input)
-        const { code } = await bundle(entry, true)
-        return execute({ cwd, entry, args: argv, script: 'const module = { exports: {} }, exports = module.exports;\n' + code })
+        return execute({ cwd, entry, args: argv, environment: env })
       }
-      case 'cds': return cds(args, cwd, payload => execute(payload, cdsSubprocess))
-      case 'help': return { text: 'pwd  ls  cd  mkdir  cat  echo  rm  node  rolldown  cds help  cds init  cds compile  cds serve\nnpm init -y  npm install  npm ls  npm uninstall  npm run build\n' }
-      default: throw Error(program + ': command not found. Type help for available commands.')
+      default: {
+        return execute({
+          entry: executable, cwd, args, environment: env,
+          restartKey: JSON.stringify([executable, cwd, args]),
+        }, (command, directory) => queryPackageManager(command, directory, env))
+      }
     }
   }
 }
 
-const shell = createShell(commands())
-postMessage({ files: snapshot(), cwd: shell.cwd })
+const shell = createShell(commands(terminalEnv), '/home', terminalEnv)
+Promise.resolve(initializeNpm()).then(() => postMessage({ files: snapshot(), cwd: shell.cwd }))
 self.onmessage = async ({ data }) => {
+  if (data.compile) {
+    try {
+      data.reply.postMessage({ chunks: await compile(data.compile) })
+    } catch (error) {
+      data.reply.postMessage({ error: error.message })
+    } finally {
+      data.reply.close()
+    }
+    return
+  }
   if (data.executionResult) {
     finishProcess?.(data.executionResult)
     finishProcess = undefined

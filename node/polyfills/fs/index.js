@@ -4,13 +4,24 @@ function error(code, syscall, file) {
   return Object.assign(new Error(`${code}: ${syscall} '${file}'`), { code, syscall, path: file });
 }
 
-let utf8;
+let utf8, encoder;
+const encode = value => (encoder ??= new TextEncoder()).encode(value);
+const constants = { F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1 };
 
 export class InMemoryFS {
+  #descriptors = new Map();
+  #nextDescriptor = 3;
+  #metadata = new Map();
+  #nextIno = 1;
+  revision = 0;
+
   constructor() {
     this.cwd = '/home';
     this.files = Object.create(null);
     this.directories = new Set(['/', '/home']);
+    this.symlinks = Object.create(null);
+    this.modes = Object.create(null);
+    this.constants = constants;
     for (const name of Object.getOwnPropertyNames(InMemoryFS.prototype)) {
       if (name === 'constructor') continue;
       this[name] = this[name].bind(this);
@@ -27,16 +38,49 @@ export class InMemoryFS {
         if (callback) callback(null, result);
       };
     }
+    this.realpathSync.native = this.realpathSync;
+    this.realpath.native = this.realpath;
   }
 
-  #absolute(file) {
-    return path.resolve(this.cwd, file);
+  #has(name) {
+    return this.directories.has(name) || Object.hasOwn(this.files, name) || Object.hasOwn(this.symlinks, name);
+  }
+
+  #resolve(file, syscall, { followFinal = true, allowMissing = false } = {}) {
+    if (!file) throw error('ENOENT', syscall, file);
+    const absolute = path.isAbsolute(file) ? file : this.cwd + '/' + file;
+    let remaining = absolute.split('/').filter(Boolean);
+    if (absolute.endsWith('/')) remaining.push('.');
+    const parts = [];
+    let links = 0;
+    while (remaining.length) {
+      const part = remaining.shift();
+      if (part === '..') {
+        parts.pop();
+        continue;
+      }
+      if (part === '.') continue;
+      const name = '/' + [...parts, part].join('/');
+      if ((followFinal || remaining.length) && Object.hasOwn(this.symlinks, name)) {
+        if (++links > 40) throw error('ELOOP', syscall, absolute);
+        const target = this.symlinks[name];
+        if (path.isAbsolute(target)) parts.length = 0;
+        const targetParts = target.split('/').filter(Boolean);
+        if (target.endsWith('/')) targetParts.push('.');
+        remaining = [...targetParts, ...remaining];
+        continue;
+      }
+      if (remaining.length && Object.hasOwn(this.files, name)) throw error('ENOTDIR', syscall, absolute);
+      if (!allowMissing && !this.#has(name)) throw error('ENOENT', syscall, absolute);
+      parts.push(part);
+    }
+    return '/' + parts.join('/');
   }
 
   mkdirSync(file, options) {
-    const dir = this.#absolute(file);
-    if (this.existsSync(dir)) {
-      if (options?.recursive && this.directories.has(dir)) return;
+    const dir = this.#resolve(file, 'mkdir', { followFinal: false, allowMissing: true });
+    if (this.#has(dir)) {
+      if (options?.recursive && this.statSync(dir).isDirectory()) return;
       throw error('EEXIST', 'mkdir', dir);
     }
     const parent = path.dirname(dir);
@@ -46,30 +90,36 @@ export class InMemoryFS {
       if (!options?.recursive) throw error('ENOENT', 'mkdir', dir);
       first = this.mkdirSync(parent, options);
     }
+    this.revision++;
     this.directories.add(dir);
+    this.#fileMetadata(dir);
     if (options?.recursive) return first ?? dir;
   }
 
-  writeFileSync(file, content) {
-    const name = this.#absolute(file);
+  writeFileSync(file, content, options) {
+    const name = this.#resolve(file, 'open', { allowMissing: true });
     if (this.directories.has(name)) throw error('EISDIR', 'open', name);
     // Existing virtual modules can be registered before their parent directories.
     const parent = path.dirname(name);
     if (!this.directories.has(parent)) this.mkdirSync(parent, { recursive: true });
+    if (!Object.hasOwn(this.files, name) && options?.mode != null) {
+      this.modes[name] = Number(options.mode) & 0o7777;
+    }
+    this.revision++;
     this.files[name] = content;
+    this.#fileMetadata(name).mtimeMs = Date.now();
   }
 
-  appendFileSync(file, content) {
-    const name = this.#absolute(file);
-    if (!this.existsSync(name)) return this.writeFileSync(name, content);
+  appendFileSync(file, content, options) {
+    const name = this.#resolve(file, 'open', { allowMissing: true });
+    if (!this.existsSync(name)) return this.writeFileSync(name, content, options);
     const existing = this.readFileSync(name);
     if (typeof existing === 'string' && typeof content === 'string') {
       return this.writeFileSync(name, existing + content);
     }
 
-    const encoder = new TextEncoder();
     const bytes = value => typeof value === 'string'
-      ? encoder.encode(value)
+      ? encode(value)
       : new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
     const before = bytes(existing);
     const after = bytes(content);
@@ -80,7 +130,7 @@ export class InMemoryFS {
   }
 
   readFileSync(file, options) {
-    const name = this.#absolute(file);
+    const name = this.#resolve(file, 'open');
     if (this.directories.has(name)) throw error('EISDIR', 'open', name);
     if (!Object.hasOwn(this.files, name)) throw error('ENOENT', 'open', name);
     const content = this.files[name];
@@ -95,23 +145,123 @@ export class InMemoryFS {
   }
 
   existsSync(file) {
-    const name = this.#absolute(file);
-    return this.directories.has(name) || Object.hasOwn(this.files, name);
+    try {
+      this.#resolve(file, 'access');
+      return true;
+    } catch {
+      return false;
+    }
   }
 
-  accessSync(file) {
-    if (!this.existsSync(file)) throw error('ENOENT', 'access', file);
+  accessSync(file, mode = constants.F_OK) {
+    const name = this.#resolve(file, 'access');
+    const permissions = this.#mode(name);
+    if ((mode & constants.R_OK && !(permissions & 0o444)) ||
+        (mode & constants.W_OK && !(permissions & 0o222)) ||
+        (mode & constants.X_OK && !(permissions & 0o111))) {
+      throw error('EACCES', 'access', name);
+    }
   }
 
   realpathSync(file) {
-    this.accessSync(file);
-    return this.#absolute(file);
+    return this.#resolve(file, 'realpath');
   }
 
-  cpSync(from, to, { recursive = false, force = true, errorOnExist = false } = {}) {
-    const source = this.#absolute(from);
-    const target = this.#absolute(to);
-    const directory = this.statSync(source).isDirectory();
+  symlinkSync(target, file) {
+    if (!target) throw error('ENOENT', 'symlink', file);
+    const name = this.#resolve(file, 'symlink', { followFinal: false, allowMissing: true });
+    if (this.#has(name)) throw error('EEXIST', 'symlink', name);
+    if (!this.directories.has(path.dirname(name))) throw error('ENOENT', 'symlink', name);
+    this.revision++;
+    this.symlinks[name] = target;
+    this.#fileMetadata(name);
+  }
+
+  readlinkSync(file, options) {
+    const name = this.#resolve(file, 'readlink', { followFinal: false });
+    if (!Object.hasOwn(this.symlinks, name)) throw error('EINVAL', 'readlink', name);
+    const target = this.symlinks[name];
+    return (typeof options === 'string' ? options : options?.encoding) === 'buffer'
+      ? encode(target) : target;
+  }
+
+  #mode(name) {
+    return this.modes[name] ?? (this.directories.has(name) ? 0o755 : 0o644);
+  }
+
+  chmodSync(file, mode) {
+    const name = this.#resolve(file, 'chmod');
+    this.modes[name] = Number(mode) & 0o7777;
+  }
+
+  #fileMetadata(name) {
+    if (!this.#metadata.has(name)) {
+      this.#metadata.set(name, { ino: this.#nextIno++, mtimeMs: Date.now() });
+    }
+    return this.#metadata.get(name);
+  }
+
+  utimesSync(file, atime, mtime) {
+    const name = this.#resolve(file, 'utime');
+    this.#fileMetadata(name).mtimeMs = mtime instanceof Date ? mtime.getTime() : Number(mtime) * 1000;
+  }
+
+  openSync(file, flags, mode) {
+    if (flags !== 'r' && flags !== 'w') throw error('EINVAL', 'open', file);
+    if (flags === 'w') this.writeFileSync(file, '', { mode });
+    const name = this.#resolve(file, 'open');
+    const fd = this.#nextDescriptor++;
+    this.#descriptors.set(fd, { name, flags, position: 0 });
+    return fd;
+  }
+
+  #descriptor(fd, syscall, flags) {
+    const descriptor = this.#descriptors.get(fd);
+    if (!descriptor || (flags && flags !== descriptor.flags)) throw error('EBADF', syscall, fd);
+    return descriptor;
+  }
+
+  readSync(fd, buffer, offset, length, position) {
+    const descriptor = this.#descriptor(fd, 'read', 'r');
+    const data = this.readFileSync(descriptor.name);
+    const bytes = typeof data === 'string' ? encode(data) : data;
+    const start = position ?? descriptor.position;
+    const chunk = bytes.subarray(start, start + length);
+    buffer.set(chunk, offset);
+    if (position == null) descriptor.position += chunk.length;
+    return chunk.length;
+  }
+
+  writeSync(fd, data, offset, length, position) {
+    const descriptor = this.#descriptor(fd, 'write', 'w');
+    const string = typeof data === 'string';
+    const bytes = string ? encode(data) : data.subarray(offset, offset + length);
+    const explicitPosition = string ? offset : position;
+    const start = explicitPosition ?? descriptor.position;
+    const existing = this.readFileSync(descriptor.name);
+    const previous = typeof existing === 'string' ? encode(existing) : existing;
+    const next = new Uint8Array(Math.max(previous.length, start + bytes.length));
+    next.set(previous);
+    next.set(bytes, start);
+    this.writeFileSync(descriptor.name, next);
+    if (explicitPosition == null) descriptor.position += bytes.length;
+    return bytes.length;
+  }
+
+  closeSync(fd) {
+    this.#descriptor(fd, 'close');
+    this.#descriptors.delete(fd);
+  }
+
+  fsyncSync(fd) {
+    this.#descriptor(fd, 'fsync');
+  }
+
+  cpSync(from, to, { recursive = false, force = true, errorOnExist = false, dereference = false, verbatimSymlinks = false } = {}) {
+    const source = this.#resolve(from, 'cp', { followFinal: dereference });
+    const target = this.#resolve(to, 'cp', { followFinal: false, allowMissing: true });
+    const stat = this.lstatSync(source);
+    const directory = stat.isDirectory();
     if (source === target || (directory && target.startsWith(source === '/' ? '/' : source + '/'))) {
       throw error('EINVAL', 'cp', target);
     }
@@ -120,87 +270,135 @@ export class InMemoryFS {
       if (!recursive) throw error('EISDIR', 'cp', source);
       this.mkdirSync(target, { recursive: true });
       for (const name of this.readdirSync(source)) {
-        this.cpSync(path.join(source, name), path.join(target, name), { recursive, force, errorOnExist });
+        this.cpSync(path.join(source, name), path.join(target, name), {
+          recursive, force, errorOnExist, dereference, verbatimSymlinks,
+        });
       }
     } else {
-      if (this.existsSync(target) && !force) {
+      if (this.#has(target) && !force) {
         if (errorOnExist) throw error('EEXIST', 'cp', target);
         return;
       }
-      const contents = this.readFileSync(source);
-      this.writeFileSync(target, typeof contents === 'string' ? contents : contents.slice());
+      if (stat.isSymbolicLink()) {
+        const link = this.readlinkSync(source);
+        if (this.#has(target)) this.unlinkSync(target);
+        this.mkdirSync(path.dirname(target), { recursive: true });
+        this.symlinkSync(verbatimSymlinks ? link : path.resolve(path.dirname(source), link), target);
+      } else {
+        if (Object.hasOwn(this.symlinks, target)) this.unlinkSync(target);
+        const contents = this.readFileSync(source);
+        this.writeFileSync(target, typeof contents === 'string' ? contents : contents.slice());
+        this.chmodSync(target, stat.mode);
+      }
     }
   }
 
-  statSync(file, options) {
-    const name = this.#absolute(file);
-    if (!this.existsSync(name)) {
-      if (options?.throwIfNoEntry === false) return;
-      throw error('ENOENT', 'stat', name);
+  #stat(file, syscall, followFinal, options) {
+    let name;
+    try {
+      name = this.#resolve(file, syscall, { followFinal });
+    } catch (err) {
+      if (err.code === 'ENOENT' && options?.throwIfNoEntry === false) return;
+      throw err;
     }
     const directory = this.directories.has(name);
-    const content = this.files[name];
+    const link = Object.hasOwn(this.symlinks, name);
+    const content = link ? this.symlinks[name] : this.files[name];
+    const permissions = link ? 0o777 : this.#mode(name);
     return {
-      size: typeof content === 'string' ? new TextEncoder().encode(content).length : content?.byteLength ?? 0,
-      isFile: () => !directory,
+      ...this.#fileMetadata(name),
+      size: typeof content === 'string' ? encode(content).length : content?.byteLength ?? 0,
+      mode: (directory ? 0o040000 : link ? 0o120000 : 0o100000) | permissions,
+      isFile: () => !directory && !link,
       isDirectory: () => directory,
-      isSymbolicLink: () => false,
+      isSymbolicLink: () => link,
     };
   }
 
+  statSync(file, options) {
+    return this.#stat(file, 'stat', true, options);
+  }
+
   lstatSync(file, options) {
-    return this.statSync(file, options);
+    return this.#stat(file, 'lstat', false, options);
   }
 
   renameSync(from, to) {
-    const source = this.#absolute(from);
-    const target = this.#absolute(to);
-    const directory = this.statSync(source).isDirectory();
+    const source = this.#resolve(from, 'rename', { followFinal: false });
+    const target = this.#resolve(to, 'rename', { followFinal: false, allowMissing: true });
+    const directory = this.directories.has(source);
     if (source === target) return;
     if (source === '/' || target.startsWith(source + '/')) throw error('EINVAL', 'rename', source);
     if (!this.statSync(path.dirname(target)).isDirectory()) throw error('ENOTDIR', 'rename', target);
-    if (this.existsSync(target)) {
+    if (this.#has(target)) {
       if (directory !== this.directories.has(target)) {
         throw error(directory ? 'ENOTDIR' : 'EISDIR', 'rename', target);
       }
       if (directory && this.readdirSync(target).length) throw error('ENOTEMPTY', 'rename', target);
+      if (directory) {
+        delete this.modes[target];
+        this.#metadata.delete(target);
+      } else {
+        this.unlinkSync(target);
+      }
     }
 
+    this.revision++;
     const within = name => name === source || name.startsWith(source + '/');
     for (const dir of [...this.directories].filter(within)) {
       this.directories.delete(dir);
       this.directories.add(target + dir.slice(source.length));
     }
-    for (const name of Object.keys(this.files).filter(within)) {
-      this.files[target + name.slice(source.length)] = this.files[name];
-      delete this.files[name];
+    for (const entries of [this.files, this.symlinks, this.modes]) {
+      for (const name of Object.keys(entries).filter(within)) {
+        entries[target + name.slice(source.length)] = entries[name];
+        delete entries[name];
+      }
+    }
+    for (const name of [...this.#metadata.keys()].filter(within)) {
+      this.#metadata.set(target + name.slice(source.length), this.#metadata.get(name));
+      this.#metadata.delete(name);
     }
   }
 
   rmSync(file, options) {
-    const name = this.#absolute(file);
-    if (!this.existsSync(name) && options?.force) return;
+    const name = this.#resolve(file, 'rm', { followFinal: false, allowMissing: Boolean(options?.force) });
+    if (!this.#has(name) && options?.force) return;
     if (!this.directories.has(name)) return this.unlinkSync(name);
     if (!options?.recursive || name === '/') throw error('EISDIR', 'rm', name);
     for (const child of this.readdirSync(name)) this.rmSync(path.join(name, child), options);
+    this.rmdirSync(name);
+  }
+
+  rmdirSync(file) {
+    const name = this.#resolve(file, 'rmdir', { followFinal: false });
+    if (!this.directories.has(name)) throw error('ENOTDIR', 'rmdir', name);
+    if (name === '/') throw error('EBUSY', 'rmdir', name);
+    if (this.readdirSync(name).length) throw error('ENOTEMPTY', 'rmdir', name);
+    this.revision++;
     this.directories.delete(name);
+    delete this.modes[name];
+    this.#metadata.delete(name);
   }
 
   unlinkSync(file) {
-    const name = this.#absolute(file);
+    const name = this.#resolve(file, 'unlink', { followFinal: false });
     if (this.directories.has(name)) throw error('EISDIR', 'unlink', name);
-    if (!Object.hasOwn(this.files, name)) throw error('ENOENT', 'unlink', name);
+    this.revision++;
     delete this.files[name];
+    delete this.symlinks[name];
+    delete this.modes[name];
+    this.#metadata.delete(name);
   }
 
   readdirSync(file, options) {
-    const dir = this.#absolute(file);
-    if (!this.statSync(dir).isDirectory()) throw error('ENOTDIR', 'scandir', dir);
-    return [...this.directories, ...Object.keys(this.files)]
+    const dir = this.#resolve(file, 'scandir');
+    if (!this.directories.has(dir)) throw error('ENOTDIR', 'scandir', dir);
+    return [...this.directories, ...Object.keys(this.files), ...Object.keys(this.symlinks)]
       .filter(name => name !== dir && path.dirname(name) === dir)
       .sort()
       .map(name => options?.withFileTypes
-        ? { name: path.basename(name), parentPath: dir, ...this.statSync(name) }
+        ? { name: path.basename(name), parentPath: dir, ...this.lstatSync(name) }
         : path.basename(name));
   }
 }
