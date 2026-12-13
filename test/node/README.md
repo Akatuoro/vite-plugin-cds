@@ -2,6 +2,17 @@
 
 Run `npm start -w node-playground` from the repository root and open the localhost URL printed by Vite. It redirects to the editor at `playground.localhost` on the same port.
 
+## Docker
+
+Build and serve the production playground from the repository root.
+
+```sh
+docker build -t node-playground .
+docker run --rm -p 127.0.0.1:8080:3001 node-playground
+```
+
+Open [http://localhost:8080](http://localhost:8080). The container listens on `PORT` (default `3001`) and sets the isolation headers. Point the reverse proxy at this port for both the editor and its wildcard preview hosts. See [Static deployment](#static-deployment).
+
 ## Working in the playground
 
 The project starts with `index.js` and `package.json` in `/home`. Edits are written to the virtual filesystem before the next command. Reloading the tab discards the project.

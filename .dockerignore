@@ -1,0 +1,10 @@
+*
+!package.json
+!package-lock.json
+!node/
+!test/node/
+**/node_modules
+**/dist
+**/playwright*
+**/test-results
+**/.DS_Store
