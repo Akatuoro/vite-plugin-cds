@@ -1,3 +1,4 @@
+import { loadNpm, loadFiles } from 'virtual:packages'
 import { metadata, request, restore, version } from './common.js'
 import { compile } from './compiler.js'
 import { createShell } from './shell.js'
@@ -5,13 +6,32 @@ import { resolveExecutable } from './executable.js'
 import fs from '../polyfills/fs/index.js'
 import path from '../polyfills/path.js'
 import { resolveId } from '../resolve.js'
-import { initializeNpm, npmEntry, npxEntry, runNpm } from './npm.js'
+
+const npmEntry = '/usr/local/bin/npm'
+const npxEntry = '/usr/local/bin/npx'
+const runNpm = async (...args) => (await loadNpm()).runNpm(...args)
 
 const terminalEnv = { HOME: '/home', PATH: '/usr/local/bin:/bin', NODE_ENV: 'development' }
-for (const program of ['node', 'rolldown']) {
-  fs.writeFileSync('/bin/' + program, '# built into the browser runtime')
-  fs.chmodSync('/bin/' + program, 0o755)
+const programs = ['/bin/node', '/bin/rolldown']
+if (loadNpm) programs.push(npmEntry, npxEntry)
+if (loadFiles) terminalEnv.PATH += ':/opt/bin'
+for (const program of programs) {
+  fs.writeFileSync(program, '# built into the browser runtime')
+  fs.chmodSync(program, 0o755)
 }
+
+// Importing the CLI creates no process. Each invocation gets fresh globals.
+let installed
+function installBundles() {
+  return installed ??= loadFiles().then(({ default: files }) => {
+    for (const [file, code] of Object.entries(files)) {
+      fs.writeFileSync(file, new Blob([code]), { mode: file.startsWith('/opt/bin/') ? 0o755 : 0o644 })
+    }
+  })
+}
+
+// Leave startup independent of the network. Commands surface any load errors.
+setTimeout(() => Promise.allSettled([loadNpm?.(), loadFiles && installBundles()]), 0)
 
 function snapshot() {
   const files = Object.create(null)
@@ -101,7 +121,7 @@ async function execute(payload, runSubprocess) {
 function queryPackageManager(command, cwd, env) {
   const entry = resolveExecutable('npm', cwd, env)
   if (entry !== npmEntry) throw Error('Global npm is unavailable')
-  if (command === 'command -v npm') return { text: '/usr/local/bin/npm' }
+  if (command === 'command -v npm') return { text: npmEntry }
   if (typeof command === 'string') {
     const [program, ...args] = command.trim().split(/\s+/)
     if (program === 'npm' && (
@@ -117,12 +137,17 @@ function queryPackageManager(command, cwd, env) {
 function commands(env, depth = 0) {
   return async ([program, ...args], cwd) => {
     if (['ports', 'kill', 'preview'].includes(program)) return execute({ control: program, args })
-    if (program === 'help') return { text: 'pwd  ls  cd  mkdir  cat  echo  rm  node  ports  preview <port>  kill <pid>  rolldown  npm  npx\n' }
-    const executable = resolveExecutable(program, cwd, env)
+    if (program === 'help') return { text: 'pwd  ls  cd  mkdir  cat  echo  rm  node  ports  preview <port>  kill <pid>  rolldown' + (loadNpm ? '  npm  npx' : '') + '\n' }
+    let executable = resolveExecutable(program, cwd, env)
+    if (loadFiles && ![npmEntry, npxEntry, '/bin/rolldown'].includes(executable)) {
+      await installBundles()
+      executable ??= resolveExecutable(program, cwd, env)
+    }
     if (!executable) throw Error(program + ': command not found')
     switch (executable) {
       case npmEntry:
       case npxEntry: {
+        if (!loadNpm) throw Error('npm is disabled')
         if (depth > 5) throw Error('Package script recursion limit reached')
         let built
         const result = await runNpm(executable, args, {
@@ -169,7 +194,6 @@ function commands(env, depth = 0) {
 }
 
 const shell = createShell(commands(terminalEnv), '/home', terminalEnv)
-initializeNpm()
 self.onmessage = async ({ data }) => {
   if (data.compile) {
     try {

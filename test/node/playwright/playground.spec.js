@@ -2,8 +2,6 @@ import { expect, run, test } from './registry.js'
 import npm from 'npm/package.json' with { type: 'json' }
 
 test('run npm, edit the entry point and rebuild the preview in the browser', async ({ page }) => {
-  await run(page, 'npm --version')
-  await expect(page.getByRole('log')).toContainText(npm.version)
   await page.getByRole('button', { name: 'Run Node' }).click()
   await expect(page.getByRole('log')).toContainText('Hello from Node!')
   const preview = page.frameLocator('iframe').locator('body')
@@ -30,10 +28,22 @@ test('run npm, edit the entry point and rebuild the preview in the browser', asy
   ].join(' && '))).toHaveText('Hello from the shell')
 })
 
-test('install an empty project and reuse the generated lockfile', async ({ page }) => {
+test('warm npm without blocking the terminal, then reuse it offline', async ({ page }) => {
+  const bundle = /\/npm(?:-[\w-]+)?\.js(?:\?|$)/
+  const gate = Promise.withResolvers()
+  await page.route(bundle, async route => { await gate.promise; await route.continue() })
+  const download = page.waitForRequest(bundle)
+  await page.reload()
+  try {
+    await download
+    await expect(await run(page, 'pwd')).toHaveText('/home')
+  } finally {
+    gate.resolve()
+  }
   const file = name => page.getByRole('button', { name, exact: true })
   const editor = page.getByLabel('Source code')
   await file('package.json').click()
+  await expect(await run(page, 'npm --version')).toHaveText(npm.version)
   await page.context().setOffline(true)
   const { name, version } = JSON.parse(await editor.inputValue())
   await expect(file('package-lock.json')).toBeHidden()

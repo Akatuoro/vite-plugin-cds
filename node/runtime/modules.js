@@ -31,7 +31,7 @@ function isModule(file, source) {
 
 // Only rewrite actual import expressions. Keep the arguments intact, including
 // nested expressions, so computed specifiers resolve at execution time.
-export function commonJS(source) {
+function commonJS(source) {
   if (!source.includes('import')) return source
   for (const { ss, d } of parse(source)[0].reverse()) {
     if (d >= 0) source = source.slice(0, ss) + 'module.require.import' + source.slice(ss + 6)
@@ -43,7 +43,44 @@ function moduleURL(source, file) {
   return URL.createObjectURL(new Blob([source, '\n//# sourceURL=' + encodeURI(file)], { type: 'text/javascript' }))
 }
 
-export function moduleLoader(builtins, createRequire, resolution) {
+export function moduleLoader(builtins, resolution) {
+  const cache = Object.create(null)
+  let mainModule
+  function createRequire(parent) {
+    function resolve(id, options) {
+      if (Object.hasOwn(builtins, id.replace(/^node:/, ''))) return id
+      try {
+        return resolveId(id, parent, { ...resolution, kind: 'require-call', paths: options?.paths })
+      } catch (error) {
+        throw Object.assign(error, { code: 'MODULE_NOT_FOUND' })
+      }
+    }
+    function require(id, isMain = false) {
+      const file = resolve(id)
+      const builtin = file.replace(/^node:/, '')
+      if (Object.hasOwn(builtins, builtin)) return builtins[builtin]
+      if (cache[file]) return cache[file].exports
+      const mod = cache[file] = { filename: file, id: file, exports: {}, parent: isMain ? null : cache[parent] ?? { filename: parent }, require: createRequire(file) }
+      if (isMain) mainModule = mod
+      try {
+        const source = fs.readFileSync(file, 'utf8')
+        if (file.endsWith('.json')) mod.exports = JSON.parse(source)
+        else {
+          const code = source.replace(/^#![^\n]*/, '')
+          const fn = new Function('module', 'exports', 'require', '__filename', '__dirname',
+            commonJS(code) + '\n//# sourceURL=' + encodeURI(file))
+          fn.call(mod.exports, mod, mod.exports, mod.require, file, path.dirname(file))
+        }
+        return mod.exports
+      } catch (error) {
+        delete cache[file]
+        throw error
+      }
+    }
+    Object.defineProperty(require, 'main', { get: () => mainModule })
+    return Object.assign(require, { resolve, cache, import: id => load(parent, id) })
+  }
+
   // Native import() caches evaluation and live bindings by URL in this worker.
   const urls = new Map()
   const pending = new Set()
@@ -175,7 +212,7 @@ export function moduleLoader(builtins, createRequire, resolution) {
     return metadata.get(id)
   }
   return {
-    load,
+    createRequire,
     async run(entry) {
       if (isModule(entry, fs.readFileSync(entry, 'utf8'))) await load(entry, entry)
       else createRequire(entry)(entry, true)

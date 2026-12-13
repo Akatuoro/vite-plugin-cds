@@ -11,7 +11,7 @@ The project starts with `index.js` and `package.json` in `/home`. Edits are writ
 - **Run example** adds the selected example to the current project. D3 and React install dependencies in `/home` and use separate entry files. Existing entries are reused so you can edit and rerun them. After installation, use Bundle & preview to rebuild offline.
 - **CAP bookshop** installs the global CDS toolkit, creates `/home/bookshop`, then runs `cds init --add nodejs,sample && cds serve` inside it. Subsequent runs reuse the generated project. Edit the service and run `cds serve` to restart it.
 
-Use `help` for terminal commands and the arrow keys for history.
+Use `help` for terminal commands and the arrow keys for history. The worker loads npm and npx in the background. Run `npm --version` before going offline to confirm the CLI is ready.
 
 ## HTTP previews
 

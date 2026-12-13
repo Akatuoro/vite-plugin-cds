@@ -1,5 +1,5 @@
-import { builtins as core, commonJSLoader, createProcess, metadata, restore, timer } from './common.js'
-import { commonJS, moduleLoader } from './modules.js'
+import { builtins as core, createProcess, metadata, restore, timer } from './common.js'
+import { moduleLoader } from './modules.js'
 import * as httpCommon from '../polyfills/http-common.js'
 import * as http from '../polyfills/http.js'
 import { createNetwork } from './network.js'
@@ -74,7 +74,7 @@ self.onmessage = async ({ data }) => {
       return res.send(fs.readFileSync(file))
     }
   }
-  const resolution = { platform: 'node', fallback: runtimeModulePaths(entry) }
+  const resolution = { platform: 'node', fallback: [...runtimeModulePaths(entry), '/opt/node_modules'] }
   const children = childProcess(subprocess)
   const builtins = {
     ...core, express, async_hooks: asyncHooks, process: proc, perf_hooks: { performance },
@@ -95,10 +95,7 @@ self.onmessage = async ({ data }) => {
       },
     },
   }
-  const createRequire = commonJSLoader(builtins, {
-    resolution, read: file => fs.readFileSync(file, 'utf8'), transform: commonJS, load: (parent, id) => modules.load(parent, id),
-  })
-  const modules = moduleLoader(builtins, createRequire, resolution)
+  const { createRequire, run, idle } = moduleLoader(builtins, resolution)
   function result(code) {
     const changes = Object.fromEntries(Object.entries(fs.files).filter(([name, value]) => files[name] !== value))
     const removed = Object.keys(files).filter(name => !Object.hasOwn(fs.files, name))
@@ -122,10 +119,10 @@ self.onmessage = async ({ data }) => {
       }
     }
     self.require = createRequire(entry)
-    await modules.run(entry)
+    await run(entry)
     // A listener can be pending even when the entry point returned undefined.
     do {
-      await modules.idle()
+      await idle()
       await children.idle()
       await network.idle()
     } while (children.active)

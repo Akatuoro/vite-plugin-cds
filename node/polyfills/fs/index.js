@@ -133,7 +133,9 @@ export class InMemoryFS {
     const name = this.#resolve(file, 'open');
     if (this.directories.has(name)) throw error('EISDIR', 'open', name);
     if (!Object.hasOwn(this.files, name)) throw error('ENOENT', 'open', name);
-    const content = this.files[name];
+    // Immutable package bundles cross worker boundaries as Blob handles.
+    const fileData = this.files[name];
+    const content = typeof FileReaderSync !== 'undefined' && fileData instanceof Blob ? new FileReaderSync().readAsText(fileData) : fileData;
     const encoding = typeof options === 'string' ? options : options?.encoding;
     if (encoding && ArrayBuffer.isView(content)) {
       const decoder = encoding === 'utf8' || encoding === 'utf-8'
@@ -307,7 +309,7 @@ export class InMemoryFS {
     const permissions = link ? 0o777 : this.#mode(name);
     return {
       ...this.#fileMetadata(name),
-      size: typeof content === 'string' ? encode(content).length : content?.byteLength ?? 0,
+      size: typeof content === 'string' ? encode(content).length : content?.byteLength ?? content?.size ?? 0,
       mode: (directory ? 0o040000 : link ? 0o120000 : 0o100000) | permissions,
       isFile: () => !directory && !link,
       isDirectory: () => directory,
