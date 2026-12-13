@@ -45,7 +45,8 @@ function prompt() {
 
 function setBusy(value, label) {
   busy = value
-  input.disabled = picker.disabled = runExampleButton.disabled = value
+  input.disabled = false
+  picker.disabled = runExampleButton.disabled = value
   updateActions()
   status.dataset.state = workerFailed ? 'error' : value ? 'busy' : 'ready'
   status.lastElementChild.textContent = label ?? (value ? 'Running' : 'Worker ready')
