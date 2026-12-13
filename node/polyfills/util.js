@@ -62,33 +62,22 @@ export function inherits(ctor, superCtor) {
   }
 }
 
-/**
- * Formats a string with placeholders (similar to printf).
- * @param {string} format - The format string.
- * @param {...any} args - The values to replace placeholders.
- * @returns {string} - The formatted string.
- */
-export function format(format, ...args) {
-  if (typeof format !== 'string') return format;
-  let i = 0;
-  return format.replace(/%[sdj%]/g, (match) => {
+export function format(...args) {
+  if (typeof args[0] !== 'string' || args.length < 2) return args.map(inspect).join(' ');
+  let i = 1;
+  const text = args[0].replace(/%[sdj%]/g, match => {
     if (match === '%%') return '%';
     if (i >= args.length) return match;
-    switch (match) {
-      case '%s':
-        return String(args[i++]);
-      case '%d':
-        return Number(args[i++]);
-      case '%j':
-        try {
-          return JSON.stringify(args[i++]);
-        } catch {
-          return '[Circular]';
-        }
-      default:
-        return match;
+    const value = args[i++];
+    if (match === '%d') return Number(value);
+    if (match === '%s') return String(value);
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return '[Circular]';
     }
   });
+  return [text, ...args.slice(i).map(inspect)].join(' ');
 }
 
 export function deprecate(fn, message) {

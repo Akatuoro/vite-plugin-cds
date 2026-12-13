@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url'
-import { rolldown } from 'rolldown'
+import { build } from 'rolldown'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
@@ -13,7 +13,7 @@ function npmPlugin(npmRoot) {
     transform(code, id) {
       switch (id.slice(npmRoot.length).replaceAll('\\', '/')) {
         case '/bin/npm-cli.js':
-          return "module.exports = npx ? require('./npx-cli.js') : require('../lib/cli.js')(process)"
+          return "module.exports = process.argv[1].endsWith('/npx') ? require('./npx-cli.js') : require('../lib/cli.js')(process)"
         case '/bin/npx-cli.js':
           return code.replace('cli(process)', 'module.exports = cli(process)')
         // Legacy sloppy-mode syntax is invalid inside the generated ES module.
@@ -46,96 +46,102 @@ function npmPlugin(npmRoot) {
   }
 }
 
-// Ship third-party code as data. Only the sandbox evaluates it.
-async function packageFiles(names, root) {
+const local = file => fileURLToPath(new URL(file, import.meta.url))
+
+function packageEntries(packages, root) {
+  const files = new Map(), trusted = new Map()
   const host = createRequire(join(root, 'package.json'))
-  const files = {}
-  async function bundle(path, input) {
-    if (Object.hasOwn(files, path)) throw Error('Duplicate bundled command: ' + path)
-    const build = await rolldown({ input, cwd: root, platform: 'node' })
-    try {
-      const { output } = await build.generate({ format: 'cjs', codeSplitting: false, minify: true })
-      files[path] = output[0].code
-    } finally {
-      await build.close()
-    }
-  }
-  for (const name of names) {
+  for (const spec of packages) {
+    const { name, trusted: allow } = typeof spec === 'string' ? { name: spec } : spec
+    if (!/^(?:@[\w.-]+\/)?[\w-][\w.-]*$/.test(name)) throw Error('Expected a package name: ' + name)
     const manifest = host.resolve.paths(name)?.map(dir => join(dir, name, 'package.json')).find(existsSync)
     if (!manifest) throw Error('Install the bundled package in the Vite project: ' + name)
     const { version, bin, main, exports } = JSON.parse(readFileSync(manifest, 'utf8'))
     const dir = dirname(manifest)
+    const npm = name === 'npm'
+    if (npm && allow === false) throw Error('The npm adapter requires trusted execution')
     const base = '/opt/node_modules/' + name
-    const bins = typeof bin === 'string' ? { [name.split('/').pop()]: bin } : bin
-    if (main || exports || !bin || existsSync(join(dir, 'index.js'))) {
-      await bundle(base + '/index.cjs', name)
-      files[base + '/package.json'] = JSON.stringify({ name, version, main: 'index.cjs' })
+    if (!npm && (main || exports || !bin || existsSync(join(dir, 'index.js')))) {
+      files.set(base + '/index.cjs', { input: name })
+      files.set(base + '/package.json', JSON.stringify({ name, version, main: 'index.cjs' }))
     }
+    const bins = typeof bin === 'string' ? { [name.split('/').pop()]: bin } : bin
     for (const [command, file] of Object.entries(bins ?? {})) {
-      if (!/^[\w.-]+$/.test(command) || command === '.' || command === '..') throw Error('Invalid bin: ' + command)
-      await bundle('/opt/bin/' + command, resolve(dir, file))
+      if (!/^[\w-][\w.-]*$/.test(command)) throw Error('Invalid bin: ' + command)
+      if (trusted.has(command) || files.has('/opt/bin/' + command)) throw Error('Duplicate bundled command: ' + command)
+      if (npm || allow === true) trusted.set(command, { input: resolve(dir, npm ? bin.npm : file), npm: npm && dir })
+      else files.set('/opt/bin/' + command, { input: resolve(dir, file) })
     }
   }
-  return files
+  return { files, trusted, root }
 }
 
 function runtimePlugin(packages) {
-  const extras = packages.filter(name => name !== 'npm')
-  let root
+  let entries
   return {
     name: 'sandbox-runtime',
-    configResolved(config) { root = config.root },
+    configResolved(config) { entries = packageEntries(packages, config.root) },
     resolveId(id) {
-      if (id === 'virtual:packages' || id === 'virtual:package-files') return '\0' + id
-      if (id === 'virtual:npm-runner') return fileURLToPath(new URL('./npm.js', import.meta.url))
-      if (id === 'virtual:npm') return '\0npm-cli'
-      if (id === 'virtual:node-runtime') return '\0node-runtime'
-      if (id === 'virtual:sqlite-driver') return '\0sqlite-driver'
+      if (id === 'virtual:adapter') return local('./bundle/npm-adapter.js')
+      if (id === 'virtual:trusted') return local('./trusted.js')
+      if (id.startsWith('virtual:bin/') || ['virtual:packages', 'virtual:package-files', 'virtual:node-runtime', 'virtual:sqlite-driver'].includes(id)) return '\0' + id
     },
     async load(id) {
-      if (id === '\0virtual:packages') return `
-        export const loadNpm = ${packages.includes('npm') ? "() => import('virtual:npm-runner')" : 'null'}
-        export const loadFiles = ${extras.length ? "() => import('virtual:package-files')" : 'null'}`
-      if (id === '\0virtual:package-files') return 'export default ' + JSON.stringify(await packageFiles(extras, root))
-      const npm = id === '\0npm-cli'
-      const sqlite = id === '\0sqlite-driver'
-      if (!npm && !sqlite && id !== '\0node-runtime') return
-      const npmRoot = npm && dirname(createRequire(join(root, 'package.json')).resolve('npm/package.json'))
-      const bundle = await rolldown(npm ? {
-        input: npmRoot + '/bin/npm-cli.js', platform: 'node', external: ['make-fetch-happen'], plugins: [npmPlugin(npmRoot)],
-      } : {
-        input: fileURLToPath(new URL(sqlite ? '../libs/sqlite-driver.js' : './process.js', import.meta.url)),
-        platform: 'browser',
-        resolve: { alias: { events: fileURLToPath(new URL('../polyfills/events.js', import.meta.url)) } },
-      })
-      try {
-        const { output } = await bundle.generate({ format: npm ? 'cjs' : sqlite ? 'es' : 'iife', codeSplitting: false })
-        // Recreate the CommonJS cache and CLI globals per invocation.
-        if (npm) return `export default function (modules, console, setTimeout, npx) {
-          const { process, buffer: { Buffer } } = modules, global = globalThis, module = { exports: {} }
-          const __dirname = '/usr/local/lib/node_modules/npm/lib', __filename = __dirname + '/cli.js'
-          const require = id => modules[id.replace(/^node:/, '')]
-          require.resolve = id => id === './npm-cli.js' ? '/usr/local/bin/npm' : modules.path.resolve(__dirname, '../node_modules', id)
-          ${output[0].code}
-          return module.exports
-        }`
-        for (const file of Object.keys(output[0].modules)) {
-          if (!file.includes('node_modules') && file.startsWith('/')) this.addWatchFile(file)
-        }
-        return 'export default ' + JSON.stringify(output[0].code)
-      } finally {
-        await bundle.close()
+      const { files, trusted, root } = entries
+      if (id === '\0virtual:packages') {
+        const loaders = Array.from(trusted, ([bin, { npm }]) =>
+          `'/usr/local/bin/${bin}': () => import('virtual:bin/${npm ? 'npm' : bin}.js')`)
+        return `export const trusted = { ${loaders} }
+          export const loadQuery = ${trusted.get('npm')?.npm ? "trusted['/usr/local/bin/npm']" : 'null'}
+          export const loadFiles = ${files.size ? "() => import('virtual:package-files')" : 'null'}`
       }
+      if (id === '\0virtual:package-files') {
+        const data = {}
+        for (const [path, file] of files) {
+          data[path] = file.input ? (await bundle({ input: file.input, cwd: root }, 'cjs', true)).code : file
+        }
+        return 'export default ' + JSON.stringify(data)
+      }
+      if (id.startsWith('\0virtual:bin/')) {
+        const { input, npm } = trusted.get(id.slice('\0virtual:bin/'.length, -3))
+        const adapter = npm && { external: ['make-fetch-happen'], plugins: [npmPlugin(npm)] }
+        const { code } = await bundle({ input, cwd: root, ...adapter }, 'cjs')
+        // Each call gets its own CommonJS cache, even when the bundle is warm.
+        return `import { runTrusted } from 'virtual:trusted'
+          ${npm ? "import { configure, query as ask } from 'virtual:adapter'; export const query = (...args) => ask(run, ...args)" : ''}
+          export const run = (...args) => runTrusted(cli, ...args)
+          function cli(modules, console, setTimeout, runScript) {
+            const { process, buffer: { Buffer } } = modules, global = globalThis, module = { exports: {} }
+            const __filename = ${npm ? "'/usr/local/lib/node_modules/npm/lib/cli.js'" : 'process.argv[1]'}
+            const __dirname = modules.path.dirname(__filename)
+            const require = id => modules[id.replace(/^node:/, '')]
+            ${npm ? 'configure(modules, require, runScript)' : ''}
+            ${code.replace(/^#!.*/, '')}
+            return module.exports
+          }`
+      }
+      const sqlite = id === '\0virtual:sqlite-driver'
+      if (!sqlite && id !== '\0virtual:node-runtime') return
+      const chunk = await bundle({
+        input: local(sqlite ? '../libs/sqlite-driver.js' : './process.js'), platform: 'browser',
+        resolve: { alias: { events: local('../polyfills/events.js') } },
+      }, sqlite ? 'es' : 'iife')
+      for (const file of chunk.moduleIds) {
+        if (!file.includes('node_modules') && file.startsWith('/')) this.addWatchFile(file)
+      }
+      return 'export default ' + JSON.stringify(chunk.code)
     },
   }
 }
 
+async function bundle(options, format, minify = false) {
+  const { output } = await build({ platform: 'node', ...options, write: false, output: { format, minify, codeSplitting: false } })
+  return output[0]
+}
+
 export function createRuntimeConfig({ packages = ['npm'] } = {}) {
-  for (const name of packages) {
-    if (!/^(?:@[\w.-]+\/)?[\w-][\w.-]*$/.test(name)) throw Error('Expected a package name: ' + name)
-  }
   return {
-    publicDir: fileURLToPath(new URL('./public', import.meta.url)),
+    publicDir: local('./public'),
     plugins: [runtimePlugin(packages)],
     worker: { format: 'es', plugins: () => [runtimePlugin(packages)] },
     optimizeDeps: { noDiscovery: true, include: ['@napi-rs/wasm-runtime', '@napi-rs/wasm-runtime/fs'] },
