@@ -1,15 +1,40 @@
 # Node playground
 
-Run `npm start -w node-playground` from the repository root and open the localhost URL printed by Vite.
+Run `npm start -w node-playground` from the repository root and open the localhost URL printed by Vite. It redirects to the editor at `playground.localhost` on the same port.
 
 ## HTTP previews
 
-When a process listens on a virtual port, the Preview panel lists its origin. Click a link to open the server in a new tab. Use `ports` in the playground terminal to list processes, `preview 4004` to switch the embedded preview, or `kill <pid>` to stop a process. Keep the playground tab open. Restarting a listener gives it a new origin, and old links return HTTP 410.
+When a process listens on a virtual port, the Preview panel lists its origin. Click a link to open the server in a new tab. Use `ports` in the playground terminal to list processes, `preview 4004` to switch the embedded preview, or `kill <pid>` to stop a process. Keep the playground tab open.
 
-Processes run inside opaque sandbox workers. The browser loads each server's actual responses from a separate `<port>-<random-id>.localhost` hostname. The frontend can load external scripts and make network requests subject to browser policies. Treat a preview link as access to the running app and use test credentials only.
+The first listener on port 4004 gets `http://4004.playground.localhost:5173` when Vite runs on 5173. A Web Lock reserves that name across tabs of the editor in the same browser profile. A second tab gets `http://4004-<id>.playground.localhost:5173` and keeps it until the listener stops.
 
-A Vite plugin forwards requests from loopback through a WebSocket to the owning tab's virtual port registry. Both `vite` and `vite preview` include the relay. Serving the build as static files alone does not provide it. Requests and responses are buffered, with a 16 MiB request limit. The relay supports HTTP, without application WebSocket upgrades or streaming. An editor service worker handles programmatic GET requests to the editor's own virtual servers so they can be queried offline.
+Links work in the browser running the process. There is no TCP listener for curl or another device. Old links to a reused name reach the new listener. Browser storage for that origin can persist across restarts. Use test credentials only.
+
+## Browser architecture
+
+- The virtual Node process runs in an opaque sandbox worker. The editor owns the port registry.
+- A hidden document on each preview origin registers a service worker and connects to the editor via a MessageChannel. The worker can rediscover this document after suspension. Requests and responses travel within the browser. External scripts and other network resources load normally under browser policies.
+- The editor's own service worker lets editor code read virtual APIs. Previously initialized origins can reload from the cached bootstrap while offline. A new hostname needs access to the static files first.
+- The editor and its previews use distinct origins on the same site. This lets a new tab use the service worker registered in the embedded preview even with storage partitioning enabled. Links open directly at the application URL.
+- HTTP Basic challenges from a preview open a sign-in dialog in the playground tab. The bridge retries the original request once and shares credentials across tabs for that listener. Sign out clears credentials for all listeners. Requests with explicit authorization or omitted credentials bypass the dialog.
+- The preview owns the root service worker scope and reserves `/__preview.html`. HTTP bodies are buffered. Application WebSocket upgrades and streaming responses are unsupported.
+
+## Static deployment
+
+Serve the same build at the root of the editor host and its wildcard subdomains. For example, use `play.example.com` and `*.play.example.com` with wildcard DNS and TLS. A listener on port 4004 will appear at `https://4004.play.example.com`. No application backend or WebSocket relay is required.
+
+Serve the service worker and JavaScript files with their correct MIME types. Keep the editor cross-origin isolated for Rolldown and allow the editor to embed the preview bootstrap. The static build was tested with these headers.
+
+```http
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Embedder-Policy: require-corp
+Cross-Origin-Resource-Policy: cross-origin
+```
+
+If you set a `frame-ancestors` policy on the bootstrap, allow the exact editor origin. GitHub Pages alone does not provide the required wildcard routing and header configuration.
 
 ## Tests
 
 Run `npm test -w node-playground` for the browser suite. Set `PLAYGROUND_LIVE_UI5=1` to also wait for the UI5 app to load from the public CDN and display records from the sample database.
+
+Run `npm test -w node-playground -- -c partition.config.js` to exercise Chromium's default third-party storage partitioning. Playwright normally disables it.

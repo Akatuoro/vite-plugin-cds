@@ -1,4 +1,3 @@
-import { previewPlugin } from './preview-plugin.js'
 import { sandboxRuntime } from './sandbox-plugin.js'
 import { defineConfig } from 'vite'
 import { createRequire } from 'node:module'
@@ -41,11 +40,12 @@ function npmCli() {
 }
 
 export default defineConfig({
-  plugins: [previewPlugin(), npmCli(), sandboxRuntime()],
+  plugins: [npmCli(), sandboxRuntime()],
   worker: { format: 'es', plugins: () => [npmCli()] },
   optimizeDeps: { noDiscovery: true, include: ['@napi-rs/wasm-runtime', '@napi-rs/wasm-runtime/fs'] },
   server: { cors: false, headers: {
-    'Content-Security-Policy': "frame-ancestors 'none'",
+    'Cross-Origin-Resource-Policy': 'cross-origin',
+    'Content-Security-Policy': "frame-ancestors http://playground.localhost:*",
     'Cross-Origin-Opener-Policy': 'same-origin',
     'Cross-Origin-Embedder-Policy': 'require-corp',
   } },

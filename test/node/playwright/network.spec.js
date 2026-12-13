@@ -58,7 +58,8 @@ test('Node and Express share virtual localhost with a client process and the pre
   expect(await node(page, "fetch('http://localhost:3000').catch(e => console.log(e.code))")).toBe('ECONNREFUSED')
   expect(await node(page, plain)).toContain('ready 3000')
   await expect(body).toHaveText('Node /')
-  expect(await page.evaluate(async url => (await fetch(url)).status, first)).toBe(410)
+  await expect(frame).toHaveAttribute('src', first)
+  expect(await page.evaluate(async url => (await fetch(url)).status, first)).toBe(200)
   await run(page, 'preview 4000')
   await expect(body).toHaveText('Express home')
 })
@@ -124,7 +125,7 @@ test('the isolated HTTP preview executes the server’s own JavaScript', async (
   `)).toContain('listening on 3003')
   const link = page.locator('#origins a')
   const origin = await link.textContent()
-  expect(origin).toMatch(/^http:\/\/3003-[a-f0-9]+\.localhost:/)
+  expect(origin).toMatch(/^http:\/\/3003\.playground\.localhost:/)
   const frame = page.frameLocator('iframe[title="Preview"]')
   await expect(frame.locator('body')).toHaveText('inline external ' + origin)
   expect(await frame.locator('body').evaluate(() => {
@@ -137,7 +138,9 @@ test('the isolated HTTP preview executes the server’s own JavaScript', async (
   expect(await tab.evaluate(() => window.opener)).toBeNull()
   await run(page, 'kill 1')
   await expect(link).toHaveCount(0)
-  expect((await tab.reload()).status()).toBe(410)
+  const ended = tab.waitForResponse(response => response.url() === origin + '/' && response.fromServiceWorker())
+  await tab.reload()
+  expect((await ended).status()).toBe(410)
 })
 
 test('Node programs can query SQLite without a toolkit or project dependency', async ({ page }) => {
@@ -175,6 +178,8 @@ test('preview loads cross-origin scripts and supports redirects, XHR and binary 
   `)
   const body = page.frameLocator('iframe[title="Preview"]').locator('body')
   await expect(body).toHaveText('42')
+  // An HTTP relay would fail these requests with the network disconnected.
+  await page.context().setOffline(true)
   expect(await body.evaluate(async () => {
     const response = await fetch('/bytes', { method: 'PATCH', body: new Uint8Array([0, 128, 255]) })
     const xhr = new XMLHttpRequest()
@@ -183,4 +188,41 @@ test('preview loads cross-origin scripts and supports redirects, XHR and binary 
     xhr.send()
     return [location.pathname, response.status, ...new Uint8Array(await response.arrayBuffer()), await deleted]
   })).toEqual(['/start', 201, 0, 128, 255, 204])
+})
+
+test('two editors reserve independent origins for the same virtual port', async ({ page, context }) => {
+  const other = await context.newPage()
+  const listen = (editor, name, port = 4312) => node(editor, `
+    require('http').createServer((req, res) => res.end('${name}')).listen(${port})
+  `)
+  for (const editor of [page, other]) {
+    await editor.goto('/')
+    await expect(editor.getByLabel('Terminal')).toBeEnabled()
+  }
+  await listen(page, 'first')
+  await listen(other, 'second')
+  const first = page.locator('#origins a')
+  const second = other.locator('#origins a').first()
+  const base = new URL(page.url())
+  base.hostname = '4312.playground.localhost'
+  await expect(first).toHaveAttribute('href', base.href)
+  const fallback = await second.getAttribute('href')
+  expect(new URL(fallback).hostname).toMatch(/^4312-[0-9a-f]{32}\.playground\.localhost$/)
+  const tab = await context.newPage()
+  const read = async url => {
+    const response = tab.waitForResponse(res => res.url() === url && res.fromServiceWorker())
+    await tab.goto(url)
+    return response
+  }
+  await expect(page.frameLocator('iframe[title="Preview"]').locator('body')).toHaveText('first')
+  await expect(other.frameLocator('iframe[title="Preview"]').locator('body')).toHaveText('second')
+  await run(page, 'kill 1')
+  await expect(first).toHaveCount(0)
+  expect((await read(base.href)).status()).toBe(410)
+  await listen(other, 'another', 4313)
+  await expect(second).toHaveAttribute('href', fallback)
+  await listen(page, 'replacement')
+  await expect(first).toHaveAttribute('href', base.href)
+  expect(await (await read(base.href)).text()).toBe('replacement')
+  expect(await (await read(fallback)).text()).toBe('second')
 })

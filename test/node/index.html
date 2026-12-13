@@ -5,6 +5,22 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <title>Node Playground</title>
+  <script src="/preview-host.js"></script>
+  <script>
+    if (previewHosts.preview || location.origin !== previewHosts.editor.origin) {
+      document.documentElement.hidden = true
+      if (!previewHosts.preview) {
+        const url = new URL(location.href)
+        url.hostname = previewHosts.editor.hostname
+        location.replace(url)
+      } else {
+        document.addEventListener('DOMContentLoaded', () => {
+          document.body.textContent = 'Preview session ended'
+          document.documentElement.hidden = false
+        })
+      }
+    }
+  </script>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -92,6 +108,8 @@
       <div><button type="button">Cancel</button><button class="primary" value="login">Sign in</button></div>
     </form>
   </dialog>
-  <script type="module" src="/main.js"></script>
+  <script type="module">
+    if (!previewHosts.preview && location.origin === previewHosts.editor.origin) import('/main.js')
+  </script>
 </body>
 </html>

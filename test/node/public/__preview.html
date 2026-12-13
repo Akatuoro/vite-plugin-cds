@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Preview</title>
+<script>
+  // Only accept the trusted editor. App windows never receive this channel.
+  addEventListener('message', async event => {
+    if (event.source !== parent || parent === self || event.data !== 'preview-connect') return
+    const editor = new URL(event.origin)
+    if (editor.protocol !== location.protocol || editor.port !== location.port ||
+        location.hostname.split('.').slice(1).join('.') !== editor.hostname) return
+    const [channel] = event.ports
+    try {
+      navigator.serviceWorker.addEventListener('message', ({ data, ports }) => {
+        if (data?.type === 'preview-request') channel.postMessage(data, ports)
+      })
+      const sw = navigator.serviceWorker
+      if (!sw.controller || navigator.onLine) await sw.register('/preview-sw.js')
+      await sw.ready
+      if (!sw.controller) await new Promise(resolve => sw.addEventListener('controllerchange', resolve, { once: true }))
+      channel.postMessage({ ready: true })
+    } catch (error) {
+      channel.postMessage({ error: error.message })
+    }
+  })
+</script>

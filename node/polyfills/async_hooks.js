@@ -8,41 +8,50 @@ export const AsyncResource = class {
 }
 
 let i = 0;
-let stored;
-const storageMap = new Map();
 export const AsyncLocalStorage = class {
-    getStore() {
+    #active = new Map();
+    #entered;
+
+    #scope() {
         // V8 allows tracing of async function calls.
         // All involved functions must be recognizable as such (-> async).
         // Promise forwarding without async (`function (cb) {return cb().then() }`) can break it.
         // https://v8.dev/docs/stack-trace-api
         const original = Error.stackTraceLimit;
         Error.stackTraceLimit = Infinity;
-        const err = new Error();
-        const { stack } = err;
-        Error.stackTraceLimit = original;
-
-        for (const [name] of stack?.matchAll(/__asyncStore\d+/g)) {
-            if (storageMap.has(name)) return storageMap.get(name);
+        try {
+            for (const [name] of new Error().stack?.matchAll(/__asyncStore\d+/g) ?? []) {
+                if (this.#active.has(name)) return name;
+            }
+        } finally {
+            Error.stackTraceLimit = original;
         }
-        return stored;
+        // Some promise chains lose V8's async frames. An outer callback can
+        // finish before its child, so only consider scopes still running.
+        return [...this.#active.keys()].at(-1);
     }
+
+    getStore() {
+        const scope = this.#scope();
+        return scope ? this.#active.get(scope) : this.#entered;
+    }
+
     async run(store, callback, ...args) {
-        const previousStore = stored;
-        stored = store;
         const name = `__asyncStore${i++}`
 
         // Place a marker for the stack trace
         const fn = (new Function(`return async function ${name}(cb, ...args) { return await cb(...args) }`))()
-        storageMap.set(fn.name, store)
+        this.#active.set(name, store);
         try {
             return await fn(callback, ...args)
         }
         finally {
-            stored = previousStore;
+            this.#active.delete(name);
         }
     }
     enterWith(store) {
-        stored = store;
+        const scope = this.#scope();
+        if (scope) this.#active.set(scope, store);
+        else this.#entered = store;
     }
 }

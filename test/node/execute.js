@@ -91,11 +91,9 @@ export async function execute(payload, subprocess, print, compiler) {
         result.text += `PID ${owner.pid} listening on ${bindings.map(b => b.port).join(', ')}\n`
         try {
           result.previewURL = await bridge.url(bindings[0])
-          result.text += navigator.onLine
-            ? 'HTTP preview is available in this tab.\n'
-            : 'HTTP preview is available to local fetch only while offline.\n'
+          result.text += 'HTTP preview is available in this tab.\n'
         } catch (error) {
-          // Other processes can still connect without the preview relay.
+          // Other processes can still connect without a preview worker.
           result.text += error.message + '\n'
         }
       }

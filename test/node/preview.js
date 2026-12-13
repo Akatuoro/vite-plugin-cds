@@ -1,124 +1,162 @@
-let authorization, challenge
-export function previewAuth(onChallenge) {
-  authorization = undefined
-  challenge = onChallenge
+function originFor(name) {
+  const url = new URL(previewHosts.editor)
+  url.hostname = name + '.' + url.hostname
+  return url.origin
 }
 
-function hostname({ port, token }) {
-  return port + '-' + token.replaceAll('-', '') + '.localhost'
+// The lock is scoped to the editor origin and released automatically on tab close.
+function reserve(binding, lifetime) {
+  const acquired = Promise.withResolvers()
+  navigator.locks.request('preview:' + binding.port, { ifAvailable: true }, lock => {
+    const suffix = lock ? '' : '-' + binding.token.replaceAll('-', '')
+    acquired.resolve(originFor(binding.port + suffix))
+    if (lock) return lifetime
+  }).catch(acquired.reject)
+  return acquired.promise
 }
 
-function urlFor(binding) {
-  const url = new URL('/', location.href)
-  url.hostname = hostname(binding)
-  return url.href
-}
-
-function encode(bytes) {
-  let text = ''
-  for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768))
-  return btoa(text)
+// A persistent document on the preview origin lets a restarted service worker
+// rediscover its owner without keeping the worker alive or modifying app HTML.
+function bootstrap({ origin, frame, closed }, serve) {
+  const ready = Promise.withResolvers()
+  const timer = setTimeout(() => ready.reject(Error('Preview worker unavailable at ' + origin)), 10000)
+  closed.promise.then(() => ready.resolve())
+  frame.hidden = true
+  frame.src = origin + '/__preview.html'
+  frame.onload = () => {
+    const { port1, port2 } = new MessageChannel()
+    closed.promise.then(() => port1.close())
+    port1.onmessage = ({ data, ports: [reply] }) => {
+      if (data.ready) ready.resolve()
+      else if (data.error) ready.reject(Error(data.error))
+      else if (reply) serve(data, reply, origin)
+    }
+    frame.contentWindow.postMessage('preview-connect', origin, [port2])
+  }
+  document.body.append(frame)
+  return ready.promise.finally(() => clearTimeout(timer))
 }
 
 export function previewBridge(registry) {
-  let socket, sequence = 0, registration
-  const bindings = new Map()
+  const listeners = new Map()
   const origins = document.querySelector('#origins')
+  let editorWorker
 
-  async function serve(host, request) {
-    const binding = bindings.get(host)
-    if (!binding) return { status: 410, body: 'Preview session ended' }
-    const { port, token } = binding
-    const embedded = request.headers['sec-fetch-dest'] === 'iframe'
-    if (authorization?.token === token && (embedded || request.headers['sec-fetch-site'] === 'same-origin')) {
-      request.headers.authorization ??= authorization.header
+  const dialog = document.querySelector('#basic-auth')
+  const form = dialog.querySelector('form')
+  const signOut = document.querySelector('#sign-out')
+  function updateSignOut() {
+    signOut.hidden = ![...listeners.values()].some(listener => listener.authorization)
+  }
+  signOut.onclick = () => {
+    for (const listener of listeners.values()) listener.authorization = undefined
+    updateSignOut()
+  }
+  dialog.querySelector('button[type=button]').onclick = () => dialog.close('cancel')
+
+  function signIn(listener) {
+    if (listener.pendingLogin) return listener.pendingLogin
+    if (dialog.open) return
+    const login = Promise.withResolvers()
+    listener.pendingLogin = login.promise
+    dialog.querySelector('strong').textContent = listener.port
+    dialog.returnValue = ''
+    const title = document.title
+    document.title = 'Sign in · ' + listener.origin
+    const timer = setTimeout(() => dialog.close('cancel'), 120000)
+    listener.cancelLogin = () => dialog.close('cancel')
+    dialog.onclose = () => {
+      clearTimeout(timer)
+      document.title = title
+      if (dialog.returnValue === 'login' && listeners.has(listener.token)) {
+        const bytes = new TextEncoder().encode(form.elements.username.value + ':' + form.elements.password.value)
+        listener.authorization = 'Basic ' + btoa(String.fromCharCode(...bytes))
+      }
+      form.reset()
+      listener.pendingLogin = listener.cancelLogin = undefined
+      updateSignOut()
+      login.resolve(listener.authorization)
     }
-    const result = await registry.request(port, request, token)
-    if (result.error) return { status: result.error === 'ETIMEDOUT' ? 504 : 410 }
-    if (embedded && result.status === 401 && /^Basic\b/i.test(result.headers?.['www-authenticate'])) {
-      challenge?.(urlFor(binding), port, request.url, (username, password) => {
-        authorization = { token, header: 'Basic ' + encode(new TextEncoder().encode(username + ':' + password)) }
-      })
-    }
-    return result
+    dialog.showModal()
+    return login.promise
   }
 
-  // Editor-side fetches can still query a virtual server while offline.
-  // Never synthesize documents or subresources on the editor origin.
-  navigator.serviceWorker?.addEventListener('message', async ({ data, ports: [reply] }) => {
-    if (data?.type !== 'preview-request' || !reply) return
-    reply.postMessage(await serve(data.hostname, data.request))
-    reply.close()
+  async function serve({ origin, request, credentials }, reply, source) {
+    try {
+      const listener = [...listeners.values()].find(item => item.origin === origin)
+      if (!listener) return reply.postMessage({ status: 410 })
+      const { port, token } = listener
+      // Only the app's own origin can request or reuse its credentials.
+      const authenticate = origin === source && credentials !== 'omit' && !('authorization' in request.headers)
+      const sent = authenticate && listener.authorization
+      if (sent) request.headers.authorization = sent
+      let result = await registry.request(port, request, token)
+      if (authenticate && result.status === 401 && /^Basic\b/i.test(result.headers?.['www-authenticate'])) {
+        if (listener.authorization === sent) listener.authorization = undefined
+        reply.postMessage({ authenticating: true })
+        const header = listener.authorization || await signIn(listener)
+        if (header) {
+          request.headers.authorization = header
+          result = await registry.request(port, request, token)
+          if (result.status === 401 && listener.authorization === header) listener.authorization = undefined
+        }
+        updateSignOut()
+      }
+      reply.postMessage(result.error ? { status: result.error === 'ETIMEDOUT' ? 504 : 410 } : result)
+    } catch (error) {
+      reply.postMessage({ status: 500, body: error.message })
+    } finally {
+      reply.close()
+    }
+  }
+
+  navigator.serviceWorker?.addEventListener('message', ({ data, ports: [reply] }) => {
+    if (data?.type === 'preview-request' && reply) serve(data, reply)
   })
 
-  function linkFor(binding) {
-    const link = document.createElement('a')
-    link.href = urlFor(binding)
-    link.textContent = link.origin
+  async function start(listener) {
+    if (!navigator.serviceWorker || !navigator.locks) throw Error('Preview requires service workers and Web Locks')
+    editorWorker ??= navigator.serviceWorker.register('/preview-sw.js').then(() => navigator.serviceWorker.ready)
+    listener.origin = await reserve(listener, listener.closed.promise)
+    if (!listeners.has(listener.token)) return
+    await Promise.all([editorWorker, bootstrap(listener, serve)])
+    if (!listeners.has(listener.token)) return
+    const link = listener.link
+    link.href = listener.origin + '/'
+    link.textContent = listener.origin
     link.target = '_blank'
     link.rel = 'noopener noreferrer'
-    return link
-  }
-
-  function publish() {
-    socket.send(JSON.stringify({ hosts: [...bindings.keys()], sequence }))
-  }
-
-  function connect() {
-    const ws = new WebSocket('/__preview')
-    ws.onopen = publish
-    ws.onmessage = async ({ data }) => {
-      const { id, hostname, request, registered } = JSON.parse(data)
-      if (registered) {
-        if (registered !== sequence) return
-        origins.replaceChildren(...Array.from(bindings.values(), linkFor))
-        registration?.resolve()
-        registration = undefined
-        return
-      }
-      if (request.body) request.body = Uint8Array.from(atob(request.body), c => c.charCodeAt(0)).buffer
-      const result = await serve(hostname, request)
-      const binary = result.body != null && typeof result.body !== 'string'
-      const body = binary ? encode(new Uint8Array(result.body)) : result.body
-      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ id, ...result, binary, body }))
-    }
-    ws.onclose = () => {
-      if (ws !== socket) return
-      origins.replaceChildren()
-      if (bindings.size && navigator.onLine) setTimeout(sync, 1000)
-    }
-    return ws
+    origins.append(link)
+    return link.href
   }
 
   function sync() {
-    bindings.clear()
-    for (const binding of registry.bindings()) bindings.set(hostname(binding), binding)
-    if (!bindings.size && !socket) return
-    sequence++
-    registration ??= Promise.withResolvers()
-    if (!navigator.onLine) return
-    if (!socket || socket.readyState >= WebSocket.CLOSING) socket = connect()
-    else if (socket.readyState === WebSocket.OPEN) publish()
+    const bindings = registry.bindings()
+    for (const [token, listener] of listeners) {
+      if (bindings.some(binding => binding.token === token)) continue
+      listeners.delete(token)
+      listener.cancelLogin?.()
+      updateSignOut()
+      listener.frame.remove()
+      listener.link.remove()
+      listener.closed.resolve()
+    }
+    for (const binding of bindings) {
+      if (listeners.has(binding.token)) continue
+      const listener = { ...binding, closed: Promise.withResolvers(),
+        frame: document.createElement('iframe'), link: document.createElement('a') }
+      listeners.set(binding.token, listener)
+      listener.ready = start(listener)
+      listener.ready.catch(error => console.warn(error.message))
+    }
   }
-  window.addEventListener('online', sync)
 
-  let worker
   return {
     sync,
-    async url(binding) {
-      worker ??= navigator.serviceWorker?.register('./preview-sw.js').then(() => navigator.serviceWorker.ready).catch(() => {})
-      await worker
-      if (registration && navigator.onLine) {
-        let timer
-        try {
-          await Promise.race([registration.promise, new Promise((_, reject) => {
-            timer = setTimeout(() => reject(Error('Preview relay unavailable')), 5000)
-          })])
-        } finally {
-          clearTimeout(timer)
-        }
-      }
-      return urlFor(binding)
+    async url({ token }) {
+      const url = await listeners.get(token)?.ready
+      if (!url) throw Error('Preview session ended')
+      return url
     },
   }
 }
