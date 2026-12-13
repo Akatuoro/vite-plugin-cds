@@ -1,12 +1,6 @@
-import { expect, test } from './registry.js'
+import { expect, run as command, test } from './registry.js'
 
-async function run(page, command) {
-  const terminal = page.getByLabel('Terminal')
-  await terminal.fill(command)
-  await terminal.press('Enter')
-  await expect(terminal).toBeEnabled({ timeout: 20000 })
-  return page.getByRole('log').locator('div').last().innerText()
-}
+const run = async (page, input) => (await command(page, input)).innerText()
 
 async function node(page, source) {
   await page.getByLabel('Source code').fill(source)
@@ -14,8 +8,6 @@ async function node(page, source) {
 }
 
 test('Node and Express share virtual localhost with a client process and the preview', async ({ page }) => {
-  await page.goto('/')
-  await expect(page.getByLabel('Terminal')).toBeEnabled()
   const frame = page.locator('iframe[title="Preview"]')
   const body = frame.contentFrame().locator('body')
   const plain = `
@@ -65,8 +57,6 @@ test('Node and Express share virtual localhost with a client process and the pre
 })
 
 test('one process can release an ephemeral port and keep another server alive', async ({ page }) => {
-  await page.goto('/')
-  await expect(page.getByLabel('Terminal')).toBeEnabled()
   const result = await node(page, `
     const http = require('http')
     const a = http.createServer((req, res) => {
@@ -95,8 +85,6 @@ test('one process can release an ephemeral port and keep another server alive', 
 })
 
 test('a running server can compile a new module on its first request', async ({ page }) => {
-  await page.goto('/')
-  await expect(page.getByLabel('Terminal')).toBeEnabled()
   expect(await node(page, `
     import http from 'node:http'
     import fs from 'node:fs'
@@ -110,8 +98,6 @@ test('a running server can compile a new module on its first request', async ({ 
 })
 
 test('the isolated HTTP preview executes the server’s own JavaScript', async ({ page }) => {
-  await page.goto('/')
-  await expect(page.getByLabel('Terminal')).toBeEnabled()
   expect(await node(page, `
     const http = require('http')
     http.createServer((req, res) => {
@@ -144,8 +130,6 @@ test('the isolated HTTP preview executes the server’s own JavaScript', async (
 })
 
 test('Node programs can query SQLite without a toolkit or project dependency', async ({ page }) => {
-  await page.goto('/')
-  await expect(page.getByLabel('Terminal')).toBeEnabled()
   expect(await node(page, `
     import { DatabaseSync } from 'node:sqlite'
     const db = new DatabaseSync(':memory:')
@@ -158,8 +142,6 @@ test('Node programs can query SQLite without a toolkit or project dependency', a
 })
 
 test('preview loads cross-origin scripts and supports redirects, XHR and binary fetch', async ({ page }) => {
-  await page.goto('/')
-  await expect(page.getByLabel('Terminal')).toBeEnabled()
   await node(page, `
     require('http').createServer((req, res) => {
       res.setHeader('content-type', 'text/javascript')
@@ -195,10 +177,8 @@ test('two editors reserve independent origins for the same virtual port', async 
   const listen = (editor, name, port = 4312) => node(editor, `
     require('http').createServer((req, res) => res.end('${name}')).listen(${port})
   `)
-  for (const editor of [page, other]) {
-    await editor.goto('/')
-    await expect(editor.getByLabel('Terminal')).toBeEnabled()
-  }
+  await other.goto('/')
+  await expect(other.getByLabel('Terminal')).toBeEnabled()
   await listen(page, 'first')
   await listen(other, 'second')
   const first = page.locator('#origins a')

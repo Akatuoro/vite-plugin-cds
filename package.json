@@ -30,7 +30,11 @@
         "test:all": "for d in test/* test/**/build; do [ -d \"$d\" ] && playwright test --pass-with-no-tests -c \"$d\"; done"
     },
     "peerDependencies": {
+        "@rolldown/browser": "1.5.0",
         "@sap/cds": ">=9",
+        "@sqlite.org/sqlite-wasm": "^3.53.4-build1",
+        "modern-tar": "^0.8.7",
+        "npm": "11.9.0",
         "rolldown": ">=1.1.1",
         "vite": ">=8"
     },
@@ -50,5 +54,19 @@
         "@noble/hashes": "2.0.1",
         "es-module-lexer": "2.1.0",
         "http-parser-js": "0.5.10"
+    },
+    "peerDependenciesMeta": {
+        "@rolldown/browser": {
+            "optional": true
+        },
+        "@sqlite.org/sqlite-wasm": {
+            "optional": true
+        },
+        "modern-tar": {
+            "optional": true
+        },
+        "npm": {
+            "optional": true
+        }
     }
 }

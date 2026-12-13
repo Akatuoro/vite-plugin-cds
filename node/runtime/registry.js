@@ -1,8 +1,8 @@
 import { unpackTar } from 'modern-tar'
-import { Buffer } from '../../node/polyfills/buffer.js'
-import { createHash } from '../../node/polyfills/crypto.js'
-import { EventEmitter } from '../../node/polyfills/events.js'
-import fs from '../../node/polyfills/fs/index.js'
+import { Buffer } from '../polyfills/buffer.js'
+import { createHash } from '../polyfills/crypto.js'
+import { EventEmitter } from '../polyfills/events.js'
+import fs from '../polyfills/fs/index.js'
 
 async function download(uri, options = {}) {
   const url = new URL(uri)

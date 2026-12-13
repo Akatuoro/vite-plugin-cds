@@ -1,6 +1,6 @@
 import { httpFrame } from './http-frame.js'
-import { examples, exampleSources } from './examples.js'
-import { execute } from './execute.js'
+import { examples } from './examples.js'
+import { createRuntime } from '../../node/runtime/index.js'
 
 const input = document.querySelector('input')
 const editor = document.querySelector('textarea')
@@ -16,19 +16,26 @@ const lineNumbers = document.querySelector('#line-numbers')
 const preview = document.querySelector('iframe')
 const server = httpFrame(preview)
 const serverHome = document.querySelector('#server-home')
-const comparison = document.querySelector('#comparison')
-const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' })
+const bundleButton = document.querySelector('#bundle')
+const execute = createRuntime({
+  print, env: { CDS_FEATURES_LIVE_RELOAD: 'false' },
+  preview: server.controls,
+})
 
-const dirty = new Map(Object.entries(exampleSources))
+const dirty = new Map([
+  ['index.js', "console.log('Hello from Node!')\n"],
+  ['package.json', JSON.stringify({
+    name: 'playground', version: '1.0.0', private: true, scripts: { build: 'rolldown index.js -o dist/bundle.js' },
+  }, null, 2)],
+])
 const history = []
 let historyIndex = 0
 let draft = ''
-let active = 'index.js'
+let active
 let cwd = '/home'
 let files = {}
 let fileList = []
-let pending
-let busy = true
+let busy = false
 let workerFailed = false
 
 function prompt() {
@@ -38,8 +45,8 @@ function prompt() {
 
 function setBusy(value, label) {
   busy = value
-  input.disabled = runButton.disabled = runExampleButton.disabled = value
-  for (const button of document.querySelectorAll('[data-command]')) button.disabled = value
+  input.disabled = picker.disabled = runExampleButton.disabled = value
+  updateActions()
   status.dataset.state = workerFailed ? 'error' : value ? 'busy' : 'ready'
   status.lastElementChild.textContent = label ?? (value ? 'Running' : 'Worker ready')
 }
@@ -74,14 +81,12 @@ function selectFile(name) {
   const value = dirty.get(name) ?? files[name] ?? ''
   if (editor.value !== value) editor.value = value
   if (changed) editor.scrollTop = editor.scrollLeft = 0
+  updateActions()
   updateGutter()
 }
 
 function listFiles() {
-  const names = [...new Set([...Object.keys(files), ...dirty.keys()])]
-  const sourceNames = Object.keys(exampleSources).filter(name => names.includes(name))
-  const remaining = names.filter(name => !sourceNames.includes(name)).sort()
-  const next = [...sourceNames, ...remaining]
+  const next = [...new Set([...Object.keys(files), ...dirty.keys()])].sort()
   if (next.length !== fileList.length || next.some((name, index) => name !== fileList[index])) {
     const open = new Set([...packages.querySelectorAll('details[open]')].map(folder => folder.dataset.path))
     const projectContent = document.createDocumentFragment()
@@ -137,7 +142,8 @@ editor.addEventListener('scroll', () => { lineNumbers.scrollTop = editor.scrollT
 editor.addEventListener('keydown', event => {
   if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return
   event.preventDefault()
-  runButton.click()
+  if (event.shiftKey || active?.endsWith('.jsx')) bundleButton.click()
+  else runButton.click()
 })
 document.querySelector('nav').addEventListener('click', event => {
   const button = event.target.closest('button[data-path]')
@@ -181,76 +187,51 @@ function describeStats({ bytes, modules }) {
   return `${bytes.toLocaleString()} B · ${modules.toLocaleString()} ${modules === 1 ? 'module' : 'modules'}`
 }
 
-worker.onerror = event => {
-  workerFailed = true
-  print(event.message || 'Worker failed. Reload to restart.', 'error')
-  pending?.resolve({ failed: true })
-  pending = undefined
-  setBusy(true, 'Worker stopped')
-}
-worker.onmessage = async ({ data }) => {
-  if (data.execute) {
-    try {
-      const result = await execute(data.execute, data.subprocess, print, worker)
-      worker.postMessage({ executionResult: result })
-    } catch (error) {
-      worker.postMessage({ executionResult: { text: error.message, failed: true } })
-    }
-    return
+async function send(command) {
+  if (command) {
+    print(prompt() + ' ' + command, 'command')
+    history.push(command)
+    historyIndex = history.length
+    draft = input.value = ''
   }
-  if (data.cwd) {
-    cwd = data.cwd
-    document.querySelector('#prompt').textContent = prompt()
+  const sources = Object.fromEntries(dirty)
+  const data = await execute(command, sources)
+  cwd = data.cwd
+  document.querySelector('#prompt').textContent = prompt()
+  files = data.files
+  for (const [name, sent] of Object.entries(sources)) {
+    if (dirty.get(name) === sent) dirty.delete(name)
   }
-  if (data.files) {
-    files = data.files
-    for (const [name, sent] of pending?.sources ?? []) {
-      if (dirty.get(name) === sent) dirty.delete(name)
-    }
-    listFiles()
-  }
+  listFiles()
   if (typeof data.preview === 'string') {
-    comparison.hidden = true
     showPreview(data.preview, data.stats)
   }
   if (data.previewURL) {
-    comparison.hidden = true
     server.open(data.previewURL)
     serverHome.hidden = false
     preview.hidden = false
     document.querySelector('#preview-empty').hidden = true
     document.querySelector('#build-stats').textContent = ''
   }
-  if (data.text !== undefined) print(data.text, data.failed ? 'error' : '')
-  if (pending) {
-    pending.resolve(data)
-    pending = undefined
-  } else if (!workerFailed) {
-    setBusy(false)
-  }
+  print(data.text, data.failed ? 'error' : '')
+  return data
 }
 
 serverHome.addEventListener('click', server.home)
 
-function send(command) {
-  print(prompt() + ' ' + command, 'command')
-  history.push(command)
-  historyIndex = history.length
-  draft = ''
-  input.value = ''
-  const sources = [...dirty]
-  return new Promise(resolve => {
-    pending = { resolve, sources }
-    worker.postMessage({ command, sources: Object.fromEntries(sources) })
-  })
-}
-
-async function run(command) {
-  if (busy || !command) return
+async function run(...commands) {
+  if (busy) return
   const fromTerminal = document.activeElement === input
-  setBusy(true)
+  setBusy(true, commands[0] ? 'Running' : 'Starting')
   try {
-    await send(command)
+    for (const command of commands) {
+      if ((await send(command)).failed) return
+    }
+    return true
+  } catch (error) {
+    workerFailed = true
+    print(error.message, 'error')
+    setBusy(true, 'Worker stopped')
   } finally {
     if (!workerFailed) {
       setBusy(false)
@@ -261,7 +242,6 @@ async function run(command) {
 
 function selectExample() {
   const example = examples.find(item => item.id === picker.value)
-  selectFile(example.file)
   document.querySelector('#example-description').textContent = example.description
   return example
 }
@@ -269,51 +249,18 @@ function selectExample() {
 async function runExample() {
   if (busy) return
   const example = selectExample()
-  comparison.hidden = true
-  setBusy(true)
-  try {
-    if (cwd !== '/home' && (await send('cd /home')).failed) return
-    if (example.commands) {
-      for (const command of example.commands(files)) {
-        if ((await send(command)).failed) return
-      }
-      selectFile(example.file)
-      return
-    }
-    if (example.install?.length && (await send('npm install ' + example.install.join(' '))).failed) return
-    const entries = example.entries ?? [example.file]
-    const results = []
-    for (const entry of entries) {
-      const result = await send('rolldown ' + entry)
-      if (result.failed) return
-      results.push(result.stats)
-    }
-    if (entries.length === 2 && results.every(Boolean)) {
-      const [full, shaken] = results
-      const saving = Math.round((1 - shaken.bytes / full.bytes) * 100)
-      comparison.replaceChildren(...[
-        ['Namespace import', describeStats(full)],
-        ['Named import', describeStats(shaken)],
-        ['Bundle size', saving > 0 ? saving + '% smaller' : 'No reduction'],
-      ].map(([label, value]) => {
-        const item = document.createElement('div')
-        const heading = document.createElement('span')
-        heading.textContent = label
-        const result = document.createElement('strong')
-        result.textContent = value
-        item.append(heading, result)
-        return item
-      }))
-      comparison.hidden = false
-    }
-  } finally {
-    if (!workerFailed) setBusy(false)
+  if (example.source && !fileList.includes(example.file)) {
+    dirty.set(example.file, example.source)
+    listFiles()
   }
+  const commands = example.commands(files)
+  if (cwd !== '/home') commands.unshift('cd /home')
+  if (await run(...commands)) selectFile(example.file)
 }
 
 document.querySelector('form').addEventListener('submit', event => {
   event.preventDefault()
-  run(input.value.trim())
+  if (input.value.trim()) run(input.value.trim())
 })
 input.addEventListener('keydown', event => {
   if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
@@ -324,18 +271,22 @@ input.addEventListener('keydown', event => {
   input.value = history[historyIndex] ?? draft
   input.setSelectionRange(input.value.length, input.value.length)
 })
-for (const button of document.querySelectorAll('[data-command]')) {
-  button.addEventListener('click', () => run(button.dataset.command))
-}
 document.querySelector('#clear').addEventListener('click', () => log.replaceChildren())
-runButton.addEventListener('click', () => {
-  const entry = active && /\.(?:js|jsx|mjs|cjs)$/.test(active) && editable(active) ? active : 'index.js'
-  const path = cwd === '/home' ? entry : '/home/' + entry
-  run('rolldown "' + path.replace(/[\\"]/g, '\\$&') + '"')
-})
+function updateActions() {
+  const script = active && editable(active) && /\.(js|jsx|mjs|cjs)$/.test(active)
+  bundleButton.disabled = busy || !script
+  runButton.disabled = bundleButton.disabled || active.endsWith('.jsx')
+}
+
+function runFile(program) {
+  const path = '/home/' + active
+  run(program + ' "' + path.replace(/[\\"$]/g, '\\$&') + '"')
+}
+
+runButton.addEventListener('click', () => runFile('node'))
+bundleButton.addEventListener('click', () => runFile('rolldown'))
 runExampleButton.addEventListener('click', runExample)
 for (const { id, label } of examples) picker.append(new Option(label, id))
 picker.addEventListener('change', selectExample)
-setBusy(true, 'Starting')
-listFiles()
 selectExample()
+run('')

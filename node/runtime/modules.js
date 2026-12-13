@@ -1,3 +1,4 @@
+import { request } from './common.js'
 import { parse } from 'es-module-lexer/js'
 import fs from '../polyfills/fs/index.js'
 import path from '../polyfills/path.js'
@@ -36,18 +37,6 @@ export function commonJS(source) {
     if (d >= 0) source = source.slice(0, ss) + 'module.require.import' + source.slice(ss + 6)
   }
   return source
-}
-
-function compile(graph) {
-  return new Promise((resolve, reject) => {
-    const { port1, port2 } = new MessageChannel()
-    port1.onmessage = ({ data }) => {
-      port1.close()
-      if (data.error) reject(Error(data.error))
-      else resolve(data.chunks)
-    }
-    postMessage({ compile: [...graph.values()], reply: port2 }, [port2])
-  })
 }
 
 function moduleURL(source, file) {
@@ -128,7 +117,7 @@ export function moduleLoader(builtins, createRequire, resolution) {
     const graph = new Map()
     collect(id, graph)
     if (!graph.size) return urls.get(id)
-    const chunks = await compile(graph)
+    const chunks = await request({ compile: [...graph.values()] })
     const outputs = new Map()
     function chunkURL(name) {
       if (name.startsWith('runtime:')) {

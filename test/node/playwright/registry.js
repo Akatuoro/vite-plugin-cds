@@ -1,10 +1,10 @@
-import { test as base } from '@playwright/test'
+import { expect, test as base } from '@playwright/test'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export { expect } from '@playwright/test'
+export { expect }
 
 // Run with PLAYGROUND_REGISTRY=record to refresh the archives, then use
 // PLAYGROUND_REGISTRY=replay to require them. Use live to bypass the archives.
@@ -56,7 +56,20 @@ async function useRegistry(route) {
   })
 }
 
+export async function run(page, command) {
+  const terminal = page.getByLabel('Terminal')
+  await terminal.fill(command)
+  await terminal.press('Enter')
+  await expect(terminal).toBeEnabled({ timeout: 30000 })
+  return page.getByRole('log').locator('div').last()
+}
+
 export const test = base.extend({
+  page: async ({ page }, use) => {
+    await page.goto('/')
+    await expect(page.getByLabel('Terminal')).toBeEnabled()
+    await use(page)
+  },
   context: async ({ context }, use) => {
     if (!['auto', 'record', 'replay', 'live'].includes(mode)) {
       throw Error('PLAYGROUND_REGISTRY must be auto, record, replay or live')

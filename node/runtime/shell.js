@@ -165,11 +165,10 @@ export function createShell(execute, initialCwd = home, env = {}) {
           }
 
           const [name, ...args] = argv
-          const { text = '', failed = false, files, ...details } = Object.hasOwn(builtins, name)
+          const { text = '', failed = false, ...details } = Object.hasOwn(builtins, name)
             ? { text: builtins[name](args) }
             : await execute(argv, cwd)
           Object.assign(result, details)
-          if (files) Object.assign(result.files ??= {}, files)
           if (outputFile && !failed) {
             fs.appendFileSync(outputFile, text)
           } else if (text) {

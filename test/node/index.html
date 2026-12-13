@@ -27,11 +27,12 @@
   <header class="topbar">
     <div class="brand">
       <span class="brand-icon" aria-hidden="true">&gt;_</span>
-      <div><h1>Node Playground</h1><p>npm and Rolldown in the browser</p></div>
+      <div><h1>Node Playground</h1><p>Browser runtime · Changes last until reload</p></div>
     </div>
     <div class="header-actions">
       <span id="status" role="status"><i></i><span>Starting</span></span>
-      <button id="run" class="primary" type="button" disabled><span aria-hidden="true">▶</span> Run</button>
+      <button id="run" class="primary" type="button" disabled><span aria-hidden="true">▶</span> Run Node</button>
+      <button id="bundle" type="button" disabled>Bundle &amp; preview</button>
     </div>
   </header>
   <div class="example-bar">
@@ -59,7 +60,7 @@
       </div>
       <div class="editor-body">
         <div id="line-numbers" aria-hidden="true"></div>
-        <textarea aria-label="Source code" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off"></textarea>
+        <textarea readonly aria-label="Source code" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off"></textarea>
       </div>
     </section>
     <section class="preview-panel" aria-label="Preview">
@@ -75,28 +76,16 @@
         <div id="preview-empty">
           <span class="preview-icon" aria-hidden="true">▶</span>
           <h3>No preview yet</h3>
-          <p>Run a JavaScript or JSX file to see its output here.</p>
+          <p>Bundle a browser entry or start an HTTP server. Node logs appear in the terminal.</p>
         </div>
       </div>
-      <div id="comparison" aria-live="polite" hidden></div>
     </section>
   </main>
   <footer>
     <div class="panel-heading terminal-heading"><h2><span aria-hidden="true">&gt;_</span> Terminal</h2><button id="clear" type="button">Clear</button></div>
     <div class="terminal-body">
-      <div class="shortcuts" aria-label="Suggested commands">
-        <span>TRY</span>
-        <button type="button" data-command="npm --version">npm --version</button>
-        <button type="button" data-command="npm i">npm i</button>
-        <button type="button" data-command="npm i is-number">npm i is-number</button>
-        <button type="button" data-command="npm i is-odd">npm i is-odd</button>
-        <button type="button" data-command="npm i lodash-es">npm i lodash-es</button>
-        <button type="button" data-command="npm i react react-dom">npm i react react-dom</button>
-        <button type="button" data-command="rolldown index.js">rolldown index.js</button>
-        <button type="button" data-command="rolldown index.jsx">rolldown index.jsx</button>
-      </div>
       <div role="log" tabindex="0" aria-label="Command output"></div>
-      <form><span id="prompt" aria-hidden="true">~/ $</span><input aria-label="Terminal" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Enter a command" disabled></form>
+      <form><span id="prompt" aria-hidden="true">~/ $</span><input aria-label="Terminal" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Enter a command or type help" disabled></form>
     </div>
   </footer>
   <dialog id="basic-auth" aria-labelledby="auth-title">

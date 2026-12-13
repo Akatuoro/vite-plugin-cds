@@ -37,22 +37,19 @@ function bootstrap({ origin, frame, closed }, serve) {
   return ready.promise.finally(() => clearTimeout(timer))
 }
 
-export function previewBridge(registry) {
+export function previewBridge(registry, { origins, dialog, signOut }) {
   const listeners = new Map()
-  const origins = document.querySelector('#origins')
   let editorWorker
 
-  const dialog = document.querySelector('#basic-auth')
-  const form = dialog.querySelector('form')
-  const signOut = document.querySelector('#sign-out')
+  const form = dialog?.querySelector('form')
   function updateSignOut() {
-    signOut.hidden = ![...listeners.values()].some(listener => listener.authorization)
+    if (signOut) signOut.hidden = ![...listeners.values()].some(listener => listener.authorization)
   }
-  signOut.onclick = () => {
+  if (signOut) signOut.onclick = () => {
     for (const listener of listeners.values()) listener.authorization = undefined
     updateSignOut()
   }
-  dialog.querySelector('button[type=button]').onclick = () => dialog.close('cancel')
+  dialog?.querySelector('button[type=button]').addEventListener('click', () => dialog.close('cancel'))
 
   function signIn(listener) {
     if (listener.pendingLogin) return listener.pendingLogin
@@ -91,7 +88,7 @@ export function previewBridge(registry) {
       const sent = authenticate && listener.authorization
       if (sent) request.headers.authorization = sent
       let result = await registry.request(port, request, token)
-      if (authenticate && result.status === 401 && /^Basic\b/i.test(result.headers?.['www-authenticate'])) {
+      if (dialog && authenticate && result.status === 401 && /^Basic\b/i.test(result.headers?.['www-authenticate'])) {
         if (listener.authorization === sent) listener.authorization = undefined
         reply.postMessage({ authenticating: true })
         const header = listener.authorization || await signIn(listener)
@@ -126,7 +123,7 @@ export function previewBridge(registry) {
     link.textContent = listener.origin
     link.target = '_blank'
     link.rel = 'noopener noreferrer'
-    origins.append(link)
+    origins?.append(link)
     return link.href
   }
 

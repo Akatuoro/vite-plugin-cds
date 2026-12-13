@@ -1,23 +1,14 @@
-import { expect, test } from './registry.js'
+import { expect, run, test } from './registry.js'
 import npm from 'npm/package.json' with { type: 'json' }
 
-async function run(page, command) {
-  const terminal = page.getByLabel('Terminal')
-  await terminal.fill(command)
-  await terminal.press('Enter')
-  await expect(terminal).toBeEnabled({ timeout: 30000 })
-  return page.getByRole('log').locator('div').last()
-}
-
 test('run npm, edit the entry point and rebuild the preview in the browser', async ({ page }) => {
-  await page.goto('/')
   await run(page, 'npm --version')
   await expect(page.getByRole('log')).toContainText(npm.version)
-  await run(page, 'rolldown index.js')
+  await page.getByRole('button', { name: 'Run Node' }).click()
+  await expect(page.getByRole('log')).toContainText('Hello from Node!')
   const preview = page.frameLocator('iframe').locator('body')
-  await expect(preview).toContainText('Hello, browser!')
   await page.getByLabel('Source code').fill("document.body.textContent = 'Answer ' + (6 * 7)")
-  await run(page, 'rolldown index.js')
+  await page.getByRole('button', { name: 'Bundle & preview' }).click()
   await expect(preview).toHaveText('Answer 42')
   await page.getByRole('button', { name: 'bundle.js' }).click()
   await expect(page.getByLabel('Source code')).toHaveValue(/Answer/)
@@ -40,7 +31,6 @@ test('run npm, edit the entry point and rebuild the preview in the browser', asy
 })
 
 test('install an empty project and reuse the generated lockfile', async ({ page }) => {
-  await page.goto('/')
   const file = name => page.getByRole('button', { name, exact: true })
   const editor = page.getByLabel('Source code')
   await file('package.json').click()
@@ -58,7 +48,6 @@ test('install an empty project and reuse the generated lockfile', async ({ page 
 })
 
 test('install direct and transitive dependencies and run them in the preview', async ({ page }) => {
-  await page.goto('/')
   await page.route('https://registry.npmjs.org/is-number/-/*.tgz', route => route.fulfill({
     headers: { 'Access-Control-Allow-Origin': '*' }, body: 'corrupted tarball',
   }), { times: 1 })
@@ -125,7 +114,6 @@ test('install direct and transitive dependencies and run them in the preview', a
 
 test('run global and project package binaries in the browser', async ({ page }) => {
   test.setTimeout(60000)
-  await page.goto('/')
   const file = name => page.locator(`button[data-path="${name}"]`)
   const editor = page.getByLabel('Source code')
   await file('package.json').click()
@@ -175,7 +163,6 @@ test('run global and project package binaries in the browser', async ({ page }) 
 })
 
 test('tree-shake lodash-es and rebuild offline', async ({ page }) => {
-  await page.goto('/')
   await expect(await run(page, 'npm i lodash-es')).toContainText('added 1 package')
   const editor = page.getByLabel('Source code')
   async function build(source, result) {
@@ -201,16 +188,15 @@ test('tree-shake lodash-es and rebuild offline', async ({ page }) => {
 })
 
 test('install React and run an editable JSX counter', async ({ page }) => {
-  await page.goto('/')
-  const install = await run(page, 'npm i react react-dom')
-  await expect(install).toContainText('added')
+  await page.getByLabel('Example', { exact: true }).selectOption('react')
+  await page.getByRole('button', { name: 'Run example' }).click()
+  await expect(page.getByRole('log')).toContainText('Built bundle.js', { timeout: 30000 })
   await page.getByRole('button', { name: 'package-lock.json', exact: true }).click()
   const editor = page.getByLabel('Source code')
   const { packages } = JSON.parse(await editor.inputValue())
   expect(Object.keys(packages[''].dependencies).sort()).toEqual(['react', 'react-dom'])
   expect(packages['node_modules/scheduler'].version).toBeTruthy()
   await page.getByRole('button', { name: 'index.jsx', exact: true }).click()
-  await expect(await run(page, 'rolldown index.jsx')).toContainText('Built bundle.js')
   const preview = page.frameLocator('iframe')
   await expect(preview.getByRole('button')).toHaveText('Count: 0')
   await preview.getByRole('button').click()
@@ -223,24 +209,14 @@ test('install React and run an editable JSX counter', async ({ page }) => {
 
 test('serve the real CAP preview and OData endpoints in the browser', async ({ page }) => {
   test.setTimeout(90000)
-  await page.goto('/')
-  await page.getByLabel('Example', { exact: true }).selectOption('cap')
-  await page.getByRole('button', { name: 'Run example' }).click()
-  const log = page.getByRole('log')
-  await expect(log).toContainText('Successfully initialized CAP project', { timeout: 30000 })
-  await expect(log).toContainText('"CatalogService.Books":')
-  await expect(log).toContainText('server listening')
-  await expect(log).toContainText('HTTP preview is available')
-  await expect(page.getByRole('button', { name: 'bookshop/srv/cat-service.cds' })).toHaveAttribute('aria-pressed', 'true')
-
+  await expect(await run(page, 'npm i -g @sap/cds-dk@10.2.1')).toContainText('added')
+  await page.route('https://registry.npmjs.org/**', route => route.abort())
+  await expect(await run(page, 'cds init bookshop --add nodejs,tiny-sample && cd bookshop')).toContainText('Successfully initialized CAP project')
   const frame = page.locator('iframe[title="Preview"]')
-  const exampleURL = await frame.getAttribute('src')
-  await expect(page.getByLabel('Terminal')).toBeEnabled()
   const startup = await run(page, 'cds serve')
   await expect(startup).toContainText('init from db/data/CatalogService.Books.csv')
   await expect(startup).toContainText('successfully deployed to in-memory database')
   await expect(startup).toContainText('HTTP preview is available')
-  await expect(frame).toHaveAttribute('src', exampleURL)
   const preview = frame.contentFrame()
   await expect(preview.getByText('Catalog Service', { exact: true })).toBeVisible()
   await preview.getByText('Catalog Service', { exact: true }).click()
@@ -318,17 +294,14 @@ test('serve the real CAP preview and OData endpoints in the browser', async ({ p
   await expect(preview.getByText('Catalog Service', { exact: true })).toBeVisible()
 })
 
-test('run the Confetti and D3 examples from the picker', async ({ page }) => {
+test('offer three examples and run the D3 chart', async ({ page }) => {
   test.setTimeout(60000)
-  await page.goto('/')
   const picker = page.getByLabel('Example', { exact: true })
   const runExample = page.getByRole('button', { name: 'Run example' })
   const preview = page.frameLocator('iframe[title="Preview"]')
 
-  await picker.selectOption('confetti')
-  await runExample.click()
-  await preview.getByRole('button', { name: 'Launch confetti' }).click()
-
+  await expect(picker.locator('option')).toHaveText(['D3 chart', 'React counter', 'CAP bookshop'])
+  await expect(page.locator('#project-files button')).toHaveCount(2)
   await picker.selectOption('chart')
   await runExample.click()
   await preview.getByRole('button', { name: 'Fri, 95 visits' }).press('Enter')
@@ -337,7 +310,6 @@ test('run the Confetti and D3 examples from the picker', async ({ page }) => {
 
 test('serve a generated Node.js project with locally installed CAP plugins', async ({ page }) => {
   test.setTimeout(90000)
-  await page.goto('/')
   await run(page, 'npm install -g @sap/cds-dk@10.2.1')
   await run(page, 'mkdir bookshop && cd bookshop')
   await expect(await run(page, 'cds init --add tiny-sample,nodejs')).toContainText('Successfully initialized CAP project')
@@ -356,7 +328,6 @@ test('serve a generated Node.js project with locally installed CAP plugins', asy
 })
 
 test('Node shares virtual modules across static and computed imports', async ({ page }) => {
-  await page.goto('/')
   await run(page, 'mkdir -p lib')
   await run(page, `echo 'export const answer = await Promise.resolve(42); export default import.meta.url' > lib/value.mjs`)
   await run(page, `echo 'export { default, answer } from "./value.mjs"' > lib/index.mjs`)
@@ -375,7 +346,6 @@ test('Node shares virtual modules across static and computed imports', async ({ 
 })
 
 test('late plugins reuse live bindings and previously unused exports', async ({ page }) => {
-  await page.goto('/')
   await run(page, `echo 'export let count = 0; export function increment() { count++ }' > state.mjs`)
   await page.getByLabel('Source code').fill(`
     import { count } from './state.mjs'
@@ -391,7 +361,6 @@ test('late plugins reuse live bindings and previously unused exports', async ({ 
 })
 
 test('ESM preserves static cycles and namespace identity across imports', async ({ page }) => {
-  await page.goto('/')
   await run(page, `echo 'import { read } from "./b.mjs"; export const value = 42; export { read }' > a.mjs`)
   await run(page, `echo 'import { value } from "./a.mjs"; export function read() { return value }' > b.mjs`)
   await page.getByLabel('Source code').fill(`
@@ -402,7 +371,6 @@ test('ESM preserves static cycles and namespace identity across imports', async 
 })
 
 test('runtime resolves conditional exports, file URLs and missing modules', async ({ page }) => {
-  await page.goto('/')
   await run(page, 'mkdir -p node_modules/dual')
   await run(page, `echo '{"type":"module","exports":{"import":"./esm.js","require":"./legacy.cjs"}}' > node_modules/dual/package.json`)
   await run(page, `echo 'export default "esm"' > node_modules/dual/esm.js`)
@@ -423,7 +391,6 @@ test('runtime resolves conditional exports, file URLs and missing modules', asyn
 })
 
 test('two static cycles keep separate live state when a plugin loads later', async ({ page }) => {
-  await page.goto('/')
   await run(page, `echo 'import { read } from "./b.mjs"; export let count = 0; export function inc() { count++ } export { read }' > a.mjs`)
   await run(page, `echo 'export { read } from "./c.mjs"' > b.mjs`)
   await run(page, `echo 'import { count } from "./a.mjs"; export function read() { return count }' > c.mjs`)
@@ -439,44 +406,62 @@ test('two static cycles keep separate live state when a plugin loads later', asy
   await expect(await run(page, 'node index.js')).toContainText('0 3 true')
 })
 
-for (const facet of ['sample', 'tiny-sample']) {
-  test(`serve the ${facet} using only the global toolkit`, async ({ page }) => {
-    test.setTimeout(90000)
-    await page.goto('/')
-    await expect(await run(page, 'npm i -g @sap/cds-dk')).toContainText('added')
-    await page.route('https://registry.npmjs.org/**', route => route.abort())
-    await expect(await run(page, `cds init bookshop --add nodejs,${facet}`)).toContainText('Successfully initialized CAP project')
-    await run(page, 'cd bookshop')
-    const startup = await run(page, 'cds serve')
-    await expect(startup).toContainText('HTTP preview is available')
-    await expect(startup).toContainText('successfully deployed to in-memory database')
-    const base = await page.locator('iframe[title="Preview"]').getAttribute('src')
-    const data = await page.evaluate(async url => (await fetch(url)).json(), new URL('odata/v4/catalog/Books?$top=1', base).href)
-    expect(data).toMatchObject({ value: [{ title: expect.any(String) }] })
-    if (facet !== 'sample') return
+test('initialize a project and recover from command and registry errors', async ({ page }) => {
+  await expect(await run(page, 'missing-command')).toContainText('command not found')
+  await page.route('https://registry.npmjs.org/missing-playground-package', route => route.fulfill({
+    status: 404, headers: { 'Access-Control-Allow-Origin': '*' }, json: { error: 'Not found' },
+  }))
+  await expect(await run(page, 'npm i missing-playground-package')).toContainText('404')
+  await run(page, 'mkdir example && cd example && npm init -y')
+  const manifest = await run(page, 'cat package.json')
+  expect(JSON.parse(await manifest.innerText())).toMatchObject({ name: 'example', version: '1.0.0' })
+})
 
-    const frame = page.frameLocator('iframe[title="Preview"]')
-    const authors = new URL('odata/v4/admin/Authors', base).href
-    expect(await page.evaluate(async url => (await fetch(url)).status, authors)).toBe(401)
-    await expect(frame.locator('#webapps a')).toHaveCount(5)
-    await expect(frame.getByRole('link', { name: 'browse/webapp' })).toBeVisible()
-    await frame.getByText('Admin Service', { exact: true }).click()
-    await frame.locator('body').evaluate((_, url) => { location.href = url }, authors)
-    const dialog = page.getByRole('dialog')
-    await dialog.getByLabel('Username').fill('alice', { timeout: 5000 })
-    await dialog.getByRole('button', { name: 'Sign in' }).click()
-    await expect(frame.locator('body')).toContainText('Bront')
-    await page.getByRole('button', { name: 'Sign out' }).click()
-    expect(await page.evaluate(async url => (await fetch(url)).status, authors)).toBe(401)
-    const opened = page.context().waitForEvent('page', { timeout: 5000 })
-    const script = page.context().waitForEvent('request', request => request.url() === 'https://ui5.sap.com/resources/sap-ui-core.js')
-    await frame.getByRole('link', { name: 'browse/webapp' }).press('Enter')
-    const app = await opened
-    await expect(app.locator('script#sap-ui-bootstrap')).toHaveAttribute('src', 'https://ui5.sap.com/resources/sap-ui-core.js')
-    expect((await script).resourceType()).toBe('script')
-    if (process.env.PLAYGROUND_LIVE_UI5) {
-      await expect(app.getByText('Wuthering Heights', { exact: true }).first()).toBeVisible({ timeout: 30000 })
-      await expect(app.getByText('Jane Eyre', { exact: true }).first()).toBeVisible()
-    }
-  })
-}
+test('generate the full CAP sample and restart it offline without losing edits', async ({ page }) => {
+  test.setTimeout(90000)
+  await page.getByLabel('Example', { exact: true }).selectOption('cap')
+  const start = page.getByRole('button', { name: 'Run example' })
+  await start.click()
+  await expect(start).toBeEnabled({ timeout: 60000 })
+  const log = page.getByRole('log')
+  await expect(log).toContainText('cds init --add nodejs,sample && cds serve')
+  await expect(log).toContainText('HTTP preview is available')
+  await expect(page.getByRole('button', { name: 'bookshop/srv/cat-service.cds' })).toHaveAttribute('aria-pressed', 'true')
+  const editor = page.getByLabel('Source code')
+  const updated = await editor.inputValue() + '\n// edited'
+  await editor.fill(updated)
+  await page.context().setOffline(true)
+  await start.click()
+  await expect(start).toBeEnabled({ timeout: 30000 })
+  await expect(log.locator('div').last()).toContainText('HTTP preview is available')
+  await expect(editor).toHaveValue(updated)
+  await page.context().setOffline(false)
+  const base = await page.locator('iframe[title="Preview"]').getAttribute('src')
+  const books = new URL('odata/v4/catalog/Books?$top=1', base).href
+  const data = await page.evaluate(async url => (await fetch(url)).json(), books)
+  expect(data.value[0].title).toBeTruthy()
+
+  const frame = page.frameLocator('iframe[title="Preview"]')
+  const authors = new URL('odata/v4/admin/Authors', base).href
+  expect(await page.evaluate(async url => (await fetch(url)).status, authors)).toBe(401)
+  await expect(frame.locator('#webapps a')).toHaveCount(5)
+  await expect(frame.getByRole('link', { name: 'browse/webapp' })).toBeVisible()
+  await frame.getByText('Admin Service', { exact: true }).click()
+  await frame.locator('body').evaluate((_, url) => { location.href = url }, authors)
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Username').fill('alice', { timeout: 5000 })
+  await dialog.getByRole('button', { name: 'Sign in' }).click()
+  await expect(frame.locator('body')).toContainText('Bront')
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  expect(await page.evaluate(async url => (await fetch(url)).status, authors)).toBe(401)
+  const opened = page.context().waitForEvent('page', { timeout: 5000 })
+  const script = page.context().waitForEvent('request', request => request.url() === 'https://ui5.sap.com/resources/sap-ui-core.js')
+  await frame.getByRole('link', { name: 'browse/webapp' }).press('Enter')
+  const app = await opened
+  await expect(app.locator('script#sap-ui-bootstrap')).toHaveAttribute('src', 'https://ui5.sap.com/resources/sap-ui-core.js')
+  expect((await script).resourceType()).toBe('script')
+  if (process.env.PLAYGROUND_LIVE_UI5) {
+    await expect(app.getByText('Wuthering Heights', { exact: true }).first()).toBeVisible({ timeout: 30000 })
+    await expect(app.getByText('Jane Eyre', { exact: true }).first()).toBeVisible()
+  }
+})

@@ -1,16 +1,8 @@
+import { builtins, commonJSLoader, createProcess, timer } from './common.js'
 import { extract, fetchMetadata } from './registry.js'
-import crypto from '../../node/polyfills/crypto.js'
-import { EventEmitter } from '../../node/polyfills/events.js'
 import npmFiles from 'virtual:npm'
-import fs from '../../node/polyfills/fs/index.js'
-import promises from '../../node/polyfills/fs/promises.js'
-import path from '../../node/polyfills/path.js'
-import os from '../../node/polyfills/os.js'
-import { Buffer } from '../../node/polyfills/buffer.js'
-import * as util from '../../node/polyfills/util.js'
-import * as stream from '../../node/polyfills/stream.js'
-import { resolveId } from '../../node/resolve.js'
 
+const { fs, util, stream, buffer: { Buffer }, events: EventEmitter } = builtins
 const npmRoot = '/usr/local/lib/node_modules/npm'
 const published = new Map(npmFiles.map(([file, source]) => [npmRoot + '/' + file, source]))
 const initTemplate = npmRoot + '/node_modules/init-package-json/lib/default-input.js'
@@ -48,19 +40,15 @@ export async function runNpm(entry, args, { cwd = '/home', env, runScript } = {}
   }
   const stdout = outputStream()
   const stderr = outputStream()
-  const process = Object.assign(new EventEmitter(), {
-    browser: true, umask: () => 0o022,
-    version: 'v24.0.0', versions: { node: '24.0.0' }, platform: 'linux', arch: 'wasm32',
+  const process = createProcess(entry, args, cwd, {
+    umask: () => 0o022, platform: 'linux', arch: 'wasm32', stdout, stderr,
     report: { getReport: () => ({ header: {}, sharedObjects: [] }) },
-    argv: ['/bin/node', entry, ...args], execPath: '/bin/node',
-    cwd: () => cwd,
     env: {
       HOME: '/home', PATH: '/usr/local/bin:/bin', npm_config_prefix: '/usr/local',
       npm_config_ignore_scripts: 'true', npm_config_audit: 'false',
       npm_config_update_notifier: 'false', npm_config_logs_max: '0',
       ...env,
     },
-    stdout, stderr, stdin: {}, nextTick: (fn, ...args) => queueMicrotask(() => fn(...args)),
     exit(code = this.exitCode ?? 0) {
       this.exitCode = code
       this.emit('exit', code)
@@ -102,19 +90,11 @@ export async function runNpm(entry, args, { cwd = '/home', env, runScript } = {}
   }
 
   // Keep npm's graceful-fs patches and CLI globals local to each invocation.
-  const readline = {
-    createInterface() { throw Error('Interactive npm input is unavailable') },
-  }
   const modules = {
-    fs: { ...fs, constants: {}, promises },
-    'fs/promises': promises,
-    path, os, crypto, process,
+    ...builtins, process,
+    fs: { ...fs, constants: {}, promises: builtins['fs/promises'] },
     stream: Object.assign(class extends EventEmitter {}, stream),
-    buffer: { Buffer },
-    querystring: { parse: text => Object.fromEntries(new URLSearchParams(text)) },
     tty: { isatty: () => false },
-    events: EventEmitter,
-    url: { URL, URLSearchParams },
     util: { ...util, formatWithOptions: (_, ...args) => util.format(...args) },
     // Arborist sizes its metadata cache from the heap limit.
     v8: { getHeapStatistics: () => ({ heap_size_limit: 256 * 1024 ** 2 }) },
@@ -128,7 +108,7 @@ export async function runNpm(entry, args, { cwd = '/home', env, runScript } = {}
       const template = new Function('require', 'config', 'dirname', 'basename', 'pkg', 'yes', 'exports',
         published.get(initTemplate).replace(/\bpackage\./g, 'pkg.')
           .replace("fs.readdir('node_modules')", "fs.readdir(path.join(dirname, 'node_modules'))"))
-      template(id => load(resolve(id, initTemplate)), config, dirname, basename, pkg, yes, exports)
+      template(createRequire(initTemplate), config, dirname, basename, pkg, yes, exports)
       for (const [key, value] of Object.entries(exports)) {
         if (typeof value === 'function') exports[key] = await value()
       }
@@ -136,61 +116,31 @@ export async function runNpm(entry, args, { cwd = '/home', env, runScript } = {}
     },
     child_process: { spawn },
     worker_threads: { isMainThread: true },
-    readline,
-    'readline/promises': readline,
+    'readline/promises': builtins.readline,
     http2: { constants: {} }, assert: {}, zlib: {}, http: {}, https: {},
     string_decoder: {}, constants: {}, module: { builtinModules: [] },
   }
 
-  function setTimer(callback, delay, ...args) {
-    const id = setTimeout(callback, delay, ...args)
-    return { id, ref() { return this }, unref() { return this } }
-  }
-
-  const cache = new Map()
-  // Resolve only files from the packaged npm distribution. Project code runs
-  // through the sandboxed subprocess runner instead.
-  const resolve = (id, filename) => {
-    const name = id.replace(/^node:/, '')
-    if (Object.hasOwn(modules, name)) return name
-    const resolved = resolveId(id, filename, { kind: 'require-call', platform: 'node' })
-    if (!published.has(resolved)) throw Error('Cannot load npm module ' + resolved)
-    return resolved
-  }
   let cliResult
-  function load(filename) {
-    if (Object.hasOwn(modules, filename)) return modules[filename]
-    if (cache.has(filename)) return cache.get(filename).exports
-    let source = published.get(filename)
-    if (source === undefined) throw Error('Cannot load npm module ' + filename)
-    // The playground captures plain-text output and has no terminal colors.
-    if (filename === npmRoot + '/lib/utils/display.js') {
-      source = source.replace("import('chalk')", "Promise.resolve(require('browser-chalk'))")
+  const createRequire = commonJSLoader(modules, {
+    globals: { process, Buffer, global: globalThis, console, setTimeout: timer(setTimeout), clearTimeout },
+    read(file) {
+      // Never evaluate user-controlled files in the npm worker.
+      const source = published.get(file)
+      if (source === undefined) throw Error('Cannot load npm module ' + file)
+      if (file !== npmRoot + '/lib/utils/display.js') return source
+      return source.replace("import('chalk')", "Promise.resolve(require('browser-chalk'))")
         .replace("import('supports-color')", "Promise.resolve(require('browser-supports-color'))")
-    }
-    const module = { exports: {}, filename }
-    cache.set(filename, module)
-    if (filename.endsWith('.json')) {
-      module.exports = JSON.parse(source)
-      return module.exports
-    }
-    function require(id) {
-      return load(require.resolve(id))
-    }
-    require.resolve = id => resolve(id, filename)
-    const evaluate = new Function('process', 'Buffer', 'global', 'console', 'setTimeout', 'clearTimeout',
-      'return function (require, module, exports, __filename, __dirname) {\n' +
-      source.replace(/^#![^\n]*/, '') + '\n}\n//# sourceURL=' + filename)
-    const wrapper = evaluate(process, Buffer, globalThis, console, setTimer, timer => clearTimeout(timer?.id))
-    wrapper.call(module.exports, require, module, module.exports, filename, path.dirname(filename))
-    if (filename === npmRoot + '/lib/cli.js') {
-      const cli = module.exports
-      module.exports = (...args) => (cliResult = cli(...args))
-    }
-    if (filename === npmRoot + '/node_modules/pacote/lib/index.js') module.exports.extract = extract
-    return module.exports
-  }
-  load(entry)
+    },
+    loaded(module) {
+      if (module.filename === npmRoot + '/lib/cli.js') {
+        const cli = module.exports
+        module.exports = (...args) => (cliResult = cli(...args))
+      }
+      if (module.filename === npmRoot + '/node_modules/pacote/lib/index.js') module.exports.extract = extract
+    },
+  })
+  createRequire(entry)(entry, true)
   await cliResult
   return { text: output.trimEnd(), stdout: stdout.text, stderr: stderr.text, failed: Boolean(process.exitCode), exitCode: process.exitCode ?? 0 }
 }

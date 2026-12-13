@@ -1,22 +1,17 @@
+import { metadata, request, restore, version } from './common.js'
 import { compile } from './compiler.js'
-import { createShell } from '../../node/runtime/shell.js'
-import { resolveExecutable } from '../../node/runtime/executable.js'
-import fs from '../../node/polyfills/fs/index.js'
-import path from '../../node/polyfills/path.js'
-import { resolveId } from '../../node/resolve.js'
+import { createShell } from './shell.js'
+import { resolveExecutable } from './executable.js'
+import fs from '../polyfills/fs/index.js'
+import path from '../polyfills/path.js'
+import { resolveId } from '../resolve.js'
 import { initializeNpm, npmEntry, npxEntry, runNpm } from './npm.js'
 
-const terminalEnv = { HOME: '/home', PATH: '/usr/local/bin:/bin', NODE_ENV: 'development', CDS_FEATURES_LIVE_RELOAD: 'false' }
+const terminalEnv = { HOME: '/home', PATH: '/usr/local/bin:/bin', NODE_ENV: 'development' }
 for (const program of ['node', 'rolldown']) {
-  fs.writeFileSync('/bin/' + program, '# built into the playground runtime')
+  fs.writeFileSync('/bin/' + program, '# built into the browser runtime')
   fs.chmodSync('/bin/' + program, 0o755)
 }
-
-const manifest = {
-  name: 'playground', version: '1.0.0', private: true,
-  scripts: { build: 'rolldown index.js -o dist/bundle.js' },
-}
-fs.writeFileSync('/home/package.json', JSON.stringify(manifest, null, 2))
 
 function snapshot() {
   const files = Object.create(null)
@@ -43,9 +38,7 @@ function memoryPlugin() {
 
   return {
     name: 'memory',
-    resolveId(id, importer, options) {
-      return resolveId(id, importer, options)
-    },
+    resolveId,
     load(id) {
       const code = fs.readFileSync(id, 'utf8')
       // Only a package-wide opt-out lets us discard arbitrary modules.
@@ -73,7 +66,6 @@ async function bundle(entry) {
   }
 }
 
-let finishProcess
 async function execute(payload, runSubprocess) {
   const channel = runSubprocess && new MessageChannel()
   if (channel) {
@@ -92,22 +84,15 @@ async function execute(payload, runSubprocess) {
   }
   let result
   try {
-    result = await new Promise(resolve => {
-      finishProcess = resolve
-      postMessage({
-        execute: payload.control ? payload : { ...payload, files: fs.files, directories: [...fs.directories], symlinks: fs.symlinks, modes: fs.modes },
-        subprocess: channel?.port2,
-      }, channel ? [channel.port2] : [])
-    })
+    const execute = payload.control ? payload : { ...payload, files: fs.files, ...metadata() }
+    result = await request({ execute, subprocess: channel?.port2 }, channel ? [channel.port2] : [])
   } finally {
     channel?.port1.close()
   }
   if (result.directories) {
     for (const file of result.removed) delete fs.files[file]
     Object.assign(fs.files, result.changes)
-    fs.directories = new Set(result.directories)
-    fs.symlinks = Object.assign(Object.create(null), result.symlinks)
-    fs.modes = Object.assign(Object.create(null), result.modes)
+    restore(result)
   }
   return { text: result.text, failed: result.failed, exitCode: result.exitCode, previewURL: result.previewURL }
 }
@@ -126,7 +111,7 @@ function queryPackageManager(command, cwd, env) {
         args.slice(2).every(arg => /^--(?:depth=\d+|omit=(?:dev|optional|peer))$/.test(arg))
     )) return runNpm(entry, args, { cwd, env })
   }
-  throw Error('This subprocess command is unavailable in the playground')
+  throw Error('This subprocess command is unavailable in the browser runtime')
 }
 
 function commands(env, depth = 0) {
@@ -169,7 +154,7 @@ function commands(env, depth = 0) {
       case '/bin/node': {
         const [input, ...argv] = args
         if (!input) throw Error('Usage: node <file>')
-        if (input === '-v' || input === '--version') return { text: 'v24.0.0\n' }
+        if (input === '-v' || input === '--version') return { text: version + '\n' }
         const entry = path.resolve(cwd, input)
         return execute({ cwd, entry, args: argv, environment: env })
       }
@@ -184,11 +169,11 @@ function commands(env, depth = 0) {
 }
 
 const shell = createShell(commands(terminalEnv), '/home', terminalEnv)
-Promise.resolve(initializeNpm()).then(() => postMessage({ files: snapshot(), cwd: shell.cwd }))
+initializeNpm()
 self.onmessage = async ({ data }) => {
   if (data.compile) {
     try {
-      data.reply.postMessage({ chunks: await compile(data.compile) })
+      data.reply.postMessage(await compile(data.compile))
     } catch (error) {
       data.reply.postMessage({ error: error.message })
     } finally {
@@ -196,16 +181,13 @@ self.onmessage = async ({ data }) => {
     }
     return
   }
-  if (data.executionResult) {
-    finishProcess?.(data.executionResult)
-    finishProcess = undefined
-    return
-  }
+  let result
   try {
+    Object.assign(terminalEnv, data.env)
     for (const [name, code] of Object.entries(data.sources)) fs.writeFileSync(path.resolve('/home', name), code)
-    const result = await shell.run(data.command)
-    postMessage({ ...result, text: result.text.trimEnd(), cwd: shell.cwd, files: snapshot() })
+    result = await shell.run(data.command)
   } catch (error) {
-    postMessage({ text: error.message, failed: true, cwd: shell.cwd, files: snapshot() })
+    result = { text: error.message, failed: true }
   }
+  postMessage({ ...result, text: result.text.trimEnd(), cwd: shell.cwd, files: snapshot() })
 }

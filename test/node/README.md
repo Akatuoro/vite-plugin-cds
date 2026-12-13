@@ -2,6 +2,17 @@
 
 Run `npm start -w node-playground` from the repository root and open the localhost URL printed by Vite. It redirects to the editor at `playground.localhost` on the same port.
 
+## Working in the playground
+
+The project starts with `index.js` and `package.json` in `/home`. Edits are written to the virtual filesystem before the next command. Reloading the tab discards the project.
+
+- **Run Node** executes the selected script in a sandbox and prints output in the terminal. Use Ctrl/⌘ + Enter.
+- **Bundle & preview** bundles the selected file with Rolldown and opens it in a browser frame. Use Ctrl/⌘ + Shift + Enter. JSX defaults to bundling with either shortcut.
+- **Run example** adds the selected example to the current project. D3 and React install dependencies in `/home` and use separate entry files. Existing entries are reused so you can edit and rerun them. After installation, use Bundle & preview to rebuild offline.
+- **CAP bookshop** installs the global CDS toolkit, creates `/home/bookshop`, then runs `cds init --add nodejs,sample && cds serve` inside it. Subsequent runs reuse the generated project. Edit the service and run `cds serve` to restart it.
+
+Use `help` for terminal commands and the arrow keys for history.
+
 ## HTTP previews
 
 When a process listens on a virtual port, the Preview panel lists its origin. Click a link to open the server in a new tab. Use `ports` in the playground terminal to list processes, `preview 4004` to switch the embedded preview, or `kill <pid>` to stop a process. Keep the playground tab open.
@@ -36,5 +47,7 @@ If you set a `frame-ancestors` policy on the bootstrap, allow the exact editor o
 ## Tests
 
 Run `npm test -w node-playground` for the browser suite. Set `PLAYGROUND_LIVE_UI5=1` to also wait for the UI5 app to load from the public CDN and display records from the sample database.
+
+Set `PLAYGROUND_BUILD=1` to test the production build. Registry fixtures default to live fallback on cache misses. Use `PLAYGROUND_REGISTRY=record` to refresh them and `PLAYGROUND_REGISTRY=replay` to require them.
 
 Run `npm test -w node-playground -- -c partition.config.js` to exercise Chromium's default third-party storage partitioning. Playwright normally disables it.

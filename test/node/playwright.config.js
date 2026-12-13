@@ -1,12 +1,16 @@
 import { defineConfig } from '@playwright/test'
 
-const baseURL = process.env.PLAYGROUND_URL || 'http://localhost:4195'
+const production = process.env.PLAYGROUND_BUILD === '1'
+const port = production ? 4196 : 4195
+const baseURL = process.env.PLAYGROUND_URL || `http://localhost:${port}`
 export default defineConfig({
   testDir: './playwright',
   use: { baseURL },
   webServer: process.env.PLAYGROUND_URL ? undefined : {
     url: baseURL,
-    command: 'npm run start -- --port 4195 --strictPort',
-    reuseExistingServer: !process.env.CI,
+    command: production
+      ? `vite build && vite preview --port ${port} --strictPort`
+      : `vite --port ${port} --strictPort`,
+    reuseExistingServer: !production && !process.env.CI,
   },
 })

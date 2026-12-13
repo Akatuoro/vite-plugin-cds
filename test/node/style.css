@@ -88,7 +88,7 @@ h1 { font-size: 19px; line-height: 1.2; letter-spacing: -.035em }
   border-bottom: 1px solid var(--line);
 }
 .example-bar label { font-size: 12px; font-weight: 650 }
-.example-bar select, #run-example {
+.example-bar select, #run-example, #bundle {
   height: 33px;
   border: 1px solid #48405b;
   border-radius: 6px;
@@ -251,18 +251,6 @@ iframe { position: absolute; width: 100%; height: 100%; border: 0; display: bloc
 }
 #preview-empty h3 { font-size: 17px; letter-spacing: -.03em }
 #preview-empty p { font-size: 13px; color: #625772; margin-top: 5px }
-#comparison {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 14px;
-  padding: 10px 14px;
-  background: #251f36;
-  border-top: 1px solid var(--line);
-}
-#comparison div { display: grid; gap: 2px }
-#comparison span { color: var(--muted); font-size: 11px }
-#comparison strong { font: 700 11px var(--mono); color: var(--accent) }
-
 footer { min-width: 0; border-top: 1px solid var(--line); background: #15141e }
 .terminal-heading { min-height: 37px; padding: 0 26px }
 #clear, #sign-out, #server-home {
@@ -275,23 +263,6 @@ footer { min-width: 0; border-top: 1px solid var(--line); background: #15141e }
 #clear:hover, #sign-out:hover, #server-home:hover { color: var(--text) }
 #build-stats:empty { display: none }
 .terminal-body { padding: 10px 26px 13px }
-.shortcuts {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  flex-wrap: wrap;
-  margin-bottom: 8px;
-}
-.shortcuts > span { color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: .07em; margin-right: 3px }
-.shortcuts button {
-  background: #242133;
-  color: #d4c8eb;
-  border: 1px solid #3c3550;
-  border-radius: 5px;
-  padding: 3px 7px;
-  font: 11px/1.45 var(--mono);
-}
-.shortcuts button:hover:not(:disabled) { background: var(--selected) }
 [role="log"] {
   height: clamp(72px, 13vh, 132px);
   overflow: auto;
@@ -328,7 +299,8 @@ input:focus-visible { box-shadow: inset 0 -1px #746391 }
 }
 @media (max-width: 700px) {
   body { height: auto; min-height: 100dvh; grid-template-rows: auto auto auto auto }
-  .topbar { min-height: 66px }
+  .topbar { flex-wrap: wrap; gap: 10px }
+  .header-actions { flex-wrap: wrap }
   .header-actions, .brand { gap: 9px }
   .example-bar { flex-wrap: wrap; gap: 8px }
   #example-description { width: 100% }

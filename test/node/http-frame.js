@@ -18,9 +18,11 @@ export function httpFrame(frame) {
     frame.removeAttribute('srcdoc')
   }
 
-  document.querySelector('#sign-out').addEventListener('click', () => { if (home) navigate(home) })
+  const signOut = document.querySelector('#sign-out')
+  signOut.addEventListener('click', () => { if (home) navigate(home) })
 
   return {
+    controls: { origins, signOut, dialog: document.querySelector('#basic-auth') },
     open(url) { home = url; markActive(); navigate(url) },
     reset() { home = undefined; markActive() },
     home() { if (home) navigate(home) },
