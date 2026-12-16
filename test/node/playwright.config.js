@@ -5,7 +5,7 @@ const port = production ? 4196 : 4195
 const baseURL = process.env.PLAYGROUND_URL || `http://localhost:${port}`
 export default defineConfig({
   testDir: './playwright',
-  use: { baseURL },
+  use: { baseURL, channel: process.env.PLAYGROUND_CHANNEL },
   webServer: process.env.PLAYGROUND_URL ? undefined : {
     url: baseURL,
     command: production

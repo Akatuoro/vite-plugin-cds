@@ -178,7 +178,7 @@ test('two editors reserve independent origins for the same virtual port', async 
     require('http').createServer((req, res) => res.end('${name}')).listen(${port})
   `)
   await other.goto('/')
-  await expect(other.getByLabel('Terminal')).toBeEnabled()
+  await expect(other.locator('#status')).toHaveAttribute('data-state', 'ready')
   await listen(page, 'first')
   await listen(other, 'second')
   const first = page.locator('#origins a')
@@ -205,4 +205,65 @@ test('two editors reserve independent origins for the same virtual port', async 
   await expect(first).toHaveAttribute('href', base.href)
   expect(await (await read(base.href)).text()).toBe('replacement')
   expect(await (await read(fallback)).text()).toBe('second')
+})
+
+test('running servers share files with the shell and other processes', async ({ page }) => {
+  await run(page, 'mkdir work && echo -n first > work/value')
+  await node(page, `
+    const fs = require('fs')
+    require('http').createServer((req, res) => {
+      const file = 'work/value'
+      if (!fs.existsSync(file)) return res.end('missing')
+      const data = fs.readFileSync(file, 'utf8')
+      res.end(data + ':' + fs.statSync(file).size)
+    }).listen(4321)
+  `)
+  const read = () => page.evaluate(async () => (await fetch(document.querySelector('#origins a').href + 'read')).text())
+  expect(await read()).toBe('first:5')
+  await run(page, 'echo -n second > work/value')
+  expect(await read()).toBe('second:6')
+  await run(page, 'rm work/value')
+  expect(await read()).toBe('missing')
+  await run(page, 'cd work')
+  await run(page, `echo "require('http').createServer((req,res)=>{require('fs').writeFileSync('value','new');res.end('ok')}).listen(4322)" > write.js && node write.js`)
+  await expect(page.frameLocator('iframe[title="Preview"]').locator('body')).toHaveText('ok')
+  expect(await run(page, 'cat value')).toBe('new')
+  expect(await read()).toBe('new:3')
+})
+
+test('sandbox filesystem preserves large binary files, descriptors and errors', async ({ page }) => {
+  expect(await node(page, `
+    const fs = require('fs')
+    const bytes = new Uint8Array(600001).fill(255)
+    bytes[262144] = 128
+    fs.writeFileSync('large', bytes)
+    fs.readFileSync('large')[0] = 0
+    const fd = fs.openSync('large', 'r')
+    const result = new Uint8Array(3)
+    fs.readSync(fd, result, 0, 1, 0)
+    fs.readSync(fd, result, 1, 1, 262144)
+    fs.readSync(fd, result, 2, 1, 600000)
+    fs.closeSync(fd)
+    console.log(result.join(','))
+    try { fs.readFileSync('absent') } catch (e) { console.log(e.code, e.path) }
+  `)).toBe('255,128,255\nENOENT /home/absent')
+})
+
+test('mounts keep scratch files private and share project writes', async ({ page }) => {
+  expect(await node(page, `
+    const fs = require('fs')
+    fs.writeFileSync('/tmp/data', 'local')
+    fs.symlinkSync('/tmp/data', 'link')
+    fs.cpSync('link', 'shared', { dereference: true })
+    console.log(fs.readFileSync('../tmp/data'), fs.readFileSync('shared'))
+    for (const change of [
+      () => fs.renameSync('shared', '/tmp/shared'),
+      () => fs.writeFileSync('/bin/node', 'changed'),
+      () => fs.rmSync('/home', { recursive: true })
+    ]) try { change() } catch (e) { console.log(e.code) }
+  `)).toBe('local local\nEXDEV\nEROFS\nEBUSY')
+  expect(await node(page, `
+    const fs = require('fs')
+    console.log(fs.existsSync('/tmp/data'), fs.existsSync('link'), fs.readFileSync('shared'))
+  `)).toBe('false false local')
 })

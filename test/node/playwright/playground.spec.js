@@ -480,3 +480,29 @@ test('generate the full CAP sample and restart it offline without losing edits',
     await expect(app.getByText('Jane Eyre', { exact: true }).first()).toBeVisible()
   }
 })
+
+test('data URL workers keep an opaque origin and preserve shared module identity', async ({ page }) => {
+  await run(page, `echo 'export const value = { text: "✓" }' > shared.mjs`)
+  await run(page, `echo 'export { value } from "./shared.mjs"' > other.mjs`)
+  await page.getByLabel('Source code').fill(`
+    import { value } from './shared.mjs'
+    import { value as other } from './other.mjs'
+    import { DatabaseSync } from 'node:sqlite'
+    const db = new DatabaseSync(':memory:')
+    const row = db.prepare("select 'ok' as answer").get()
+    console.log(self.origin, self.location.protocol, value.text, value === other,
+      value === (await import('./shared.mjs')).value, row.answer)
+  `)
+  await expect(await run(page, 'node index.js')).toContainText('null data: ✓ true true ok')
+})
+
+test('project code runs in an opaque worker without editor storage or direct HTTP', async ({ page }) => {
+  await page.getByLabel('Source code').fill(`
+    console.log(self.origin)
+    try { indexedDB.open('project') } catch (error) { console.log(error.name) }
+    const xhr = new XMLHttpRequest()
+    xhr.open('GET', ${JSON.stringify(page.url())}, false)
+    try { xhr.send() } catch (error) { console.log(error.name) }
+  `)
+  await expect(await run(page, 'node index.js')).toHaveText('null SecurityError NetworkError')
+})

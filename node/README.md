@@ -24,4 +24,10 @@ Only opt in with `trusted: true` for audited CLIs that never evaluate project co
 
 Packages must bundle to standalone CommonJS with supported built-ins. Native addons, separate data files and package subpaths are outside this option. Browser preview entries still use project dependencies.
 
+Each Node process mounts the runner's `/home` and `/usr` trees, including project files and local and global npm installs. Running servers see changes made by the shell and other processes. The rest of the filesystem is private to the process, including `/tmp`. Built-in commands under `/bin` and configured packages under `/opt` are read-only local mounts. Each process keeps its own working directory, file descriptors and module cache.
+
+`fs.mount('/home', volume)` routes absolute paths under `/home` to the same paths on the volume. Calling `fs.mount('/opt')` without a volume makes the existing subtree read-only. Mounts cannot overlap. Copies can cross mounts. Renames across mounts fail with `EXDEV`.
+
+Use Chrome, Chromium or Safari with the isolation headers supplied by the Vite config. Project code runs in an opaque data URL worker. Chrome launches it from a trusted same-origin frame so it can share memory with the runtime. Safari uses an opaque frame and data URLs for SQLite and ES modules. The sandbox requires shared memory over a MessagePort. Firefox currently rejects this transfer.
+
 Each runner serializes commands and retains its own in-memory filesystem and working directory. Source paths are relative to /home. Results include text, failed, cwd and a text snapshot of visible files. Pass a print callback for background output. See the [playground](../test/node/README.md) for optional HTTP previews and deployment requirements.

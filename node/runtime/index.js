@@ -1,17 +1,21 @@
-import runtime from 'virtual:node-runtime'
+import runtimeSource from 'virtual:node-runtime'
 import sqliteURL from '@sqlite.org/sqlite-wasm/sqlite3.wasm?url'
 import { createPortRegistry } from './ports.js'
 import { previewBridge } from './preview.js'
+import { script } from './scripts.js'
+
+const inline = navigator.vendor === 'Apple Computer, Inc.'
+const scheme = inline ? 'data:' : 'blob:'
 
 // The opaque worker cannot fetch assets. Keep the original bytes in this tab
 // so a fresh in-memory database can also be started while offline.
-let sqliteAssets
+let runtime, sqliteAssets
 async function loadSqlite() {
   const [{ default: source }, response] = await Promise.all([
     import('virtual:sqlite-driver'), fetch(sqliteURL),
   ])
   if (!response.ok) throw Error('Could not load SQLite WASM: ' + response.status)
-  return { source, wasmBinary: await response.arrayBuffer() }
+  return { source: script(source, inline), wasmBinary: await response.arrayBuffer() }
 }
 
 export function createRuntime({ print = console.log, preview, env } = {}) {
@@ -66,6 +70,7 @@ export function createRuntime({ print = console.log, preview, env } = {}) {
       sqliteAssets = undefined
       throw error
     })
+    runtime ??= script(runtimeSource + '\n//# sourceURL=node-runtime.js', true)
     payload.sqlite = await sqliteAssets
     if (payload.restartKey) {
       for (const owner of processes.values()) {
@@ -75,12 +80,17 @@ export function createRuntime({ print = console.log, preview, env } = {}) {
     return new Promise(resolve => {
       const frame = document.createElement('iframe')
       frame.hidden = true
-      frame.sandbox = 'allow-scripts'
+      // Chrome requires a same-origin bootstrap for shared memory. Only the
+      // trusted launcher runs here. The data: worker has an opaque origin.
+      if (inline) frame.sandbox = 'allow-scripts'
       const channel = new MessageChannel()
       const network = new MessageChannel()
       const owner = { pid: nextPid++, entry: payload.entry, restartKey: payload.restartKey, close }
+      const disk = new MessageChannel()
+      worker.postMessage({ pid: owner.pid, port: disk.port1 }, [disk.port1])
       registry.attach(network.port1, owner)
       function close() {
+        worker.postMessage({ pid: owner.pid })
         processes.delete(owner.pid)
         registry.disconnect(owner)
         channel.port1.close()
@@ -93,7 +103,7 @@ export function createRuntime({ print = console.log, preview, env } = {}) {
       channel.port1.onmessage = async ({ data: result }) => {
         // Compilation can be requested long after a server starts listening.
         if (result.compile && result.reply instanceof MessagePort) {
-          worker.postMessage({ compile: result.compile, reply: result.reply }, [result.reply])
+          worker.postMessage({ compile: result.compile, inline, reply: result.reply }, [result.reply])
           return
         }
         if (result.output !== undefined) return print(result.output)
@@ -120,19 +130,19 @@ export function createRuntime({ print = console.log, preview, env } = {}) {
         resolve(result)
       }
       frame.onload = () => frame.contentWindow.postMessage(
-        { runtime, payload, subprocess, networkPort: network.port2 }, '*',
-        [channel.port2, network.port2, ...(subprocess ? [subprocess] : [])],
+        { runtime, payload: { ...payload, inline, subprocess, networkPort: network.port2, disk: disk.port2 } }, inline ? '*' : location.origin,
+        [channel.port2, disk.port2, network.port2, ...(subprocess ? [subprocess] : [])],
       )
       frame.srcdoc = `<meta http-equiv="Content-Security-Policy"
-        content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; worker-src blob:">
+        content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' ${scheme}; worker-src data:">
         <script>
-        onmessage = ({ data, ports: [port] }) => {
-          const url = URL.createObjectURL(new Blob([data.runtime], { type: 'text/javascript' }))
-          const worker = new Worker(url)
+        onmessage = ({ source, data, ports: [port, ...transfers] }) => {
+          if (source !== parent) return
+          onmessage = null
+          const worker = new Worker(data.runtime)
           worker.onmessage = event => port.postMessage(event.data, event.ports)
-          worker.onerror = event => port.postMessage({ failed: true, text: event.message })
-          const { subprocess, networkPort } = data
-          worker.postMessage({ ...data.payload, subprocess, networkPort }, [networkPort, ...(subprocess ? [subprocess] : [])])
+          worker.onerror = event => port.postMessage({ failed: true, text: event.message || 'This browser could not start the Node sandbox. Try Chromium.' })
+          worker.postMessage(data.payload, transfers)
         }
         </script>`
       document.body.append(frame)

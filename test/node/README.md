@@ -37,7 +37,7 @@ Links work in the browser running the process. There is no TCP listener for curl
 - The virtual Node process runs in an opaque sandbox worker. The editor owns the port registry.
 - A hidden document on each preview origin registers a service worker and connects to the editor via a MessageChannel. The worker can rediscover this document after suspension. Requests and responses travel within the browser. External scripts and other network resources load normally under browser policies.
 - The editor's own service worker lets editor code read virtual APIs. Previously initialized origins can reload from the cached bootstrap while offline. A new hostname needs access to the static files first.
-- The editor and its previews use distinct origins on the same site. This lets a new tab use the service worker registered in the embedded preview even with storage partitioning enabled. Links open directly at the application URL.
+- The editor and its previews use distinct origins on the same site. Chrome opens the application URL directly. Safari partitions service workers by top-level origin, so a standalone preview redirects to a full-window frame at `/__preview-tab.html` on the editor host. The address bar keeps the requested URL in the fragment. Navigation inside the frame does not update that fragment.
 - HTTP Basic challenges from a preview open a sign-in dialog in the playground tab. The bridge retries the original request once and shares credentials across tabs for that listener. Sign out clears credentials for all listeners. Requests with explicit authorization or omitted credentials bypass the dialog.
 - The preview owns the root service worker scope and reserves `/__preview.html`. HTTP bodies are buffered. Application WebSocket upgrades and streaming responses are unsupported.
 
@@ -59,6 +59,6 @@ If you set a `frame-ancestors` policy on the bootstrap, allow the exact editor o
 
 Run `npm test -w node-playground` for the browser suite. Set `PLAYGROUND_LIVE_UI5=1` to also wait for the UI5 app to load from the public CDN and display records from the sample database.
 
-Set `PLAYGROUND_BUILD=1` to test the production build. Registry fixtures default to live fallback on cache misses. Use `PLAYGROUND_REGISTRY=record` to refresh them and `PLAYGROUND_REGISTRY=replay` to require them.
+Set `PLAYGROUND_CHANNEL=chrome` to test installed Chrome. Set `PLAYGROUND_BUILD=1` to test the production build. Registry fixtures default to live fallback on cache misses. Use `PLAYGROUND_REGISTRY=record` to refresh them and `PLAYGROUND_REGISTRY=replay` to require them.
 
 Run `npm test -w node-playground -- -c partition.config.js` to exercise Chromium's default third-party storage partitioning. Playwright normally disables it.

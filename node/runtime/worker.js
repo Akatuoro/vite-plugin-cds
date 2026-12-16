@@ -1,5 +1,6 @@
 import { trusted, loadFiles, loadQuery } from 'virtual:packages'
-import { metadata, request, restore, version } from './common.js'
+import { serveFilesystem } from './remote-fs.js'
+import { mountReadOnly, mountSystem, request, version } from './common.js'
 import { compile } from './compiler.js'
 import { createShell } from './shell.js'
 import { resolveExecutable } from './executable.js'
@@ -10,29 +11,33 @@ import { resolveId } from '../resolve.js'
 const terminalEnv = { HOME: '/home', PATH: '/usr/local/bin:/bin', NODE_ENV: 'development' }
 const bins = Object.keys(trusted)
 if (loadFiles) terminalEnv.PATH += ':/opt/bin'
-for (const program of ['/bin/node', '/bin/rolldown', ...bins]) {
-  fs.writeFileSync(program, '# built into the browser runtime', { mode: 0o755 })
-}
+const bundles = {}
+fs.mkdirSync('/usr')
+mountSystem(bins)
 
-// Importing the CLI creates no process. Each invocation gets fresh globals.
+// Keep the prebuilt packages as immutable Blob handles across workers.
 let installed
-function installBundles() {
+function loadBundles() {
   return installed ??= loadFiles().then(({ default: files }) => {
-    for (const [file, code] of Object.entries(files)) {
-      fs.writeFileSync(file, new Blob([code]), { mode: file.startsWith('/opt/bin/') ? 0o755 : 0o644 })
-    }
+    for (const [file, code] of Object.entries(files)) bundles[file] = new Blob([code])
+    mountReadOnly('/opt', bundles)
   })
 }
 
 // Leave startup independent of the network. Commands surface any load errors.
-setTimeout(() => Promise.allSettled([...Object.values(trusted).map(load => load()), loadFiles && installBundles()]), 0)
+setTimeout(() => Promise.allSettled([...Object.values(trusted).map(load => load()), loadFiles && loadBundles()]), 0)
 
-function snapshot() {
+function projectFiles() {
   const files = Object.create(null)
-  for (const name of Object.keys(fs.files)) {
-    if (!name.startsWith('/home/') || name.split('/').some(part => part.startsWith('.'))) continue
-    files[name.slice('/home/'.length)] = fs.readFileSync(name, 'utf8')
+  function visit(dir) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name.startsWith('.')) continue
+      const file = dir + '/' + entry.name
+      if (entry.isDirectory()) visit(file)
+      else if (entry.isFile()) files[file.slice('/home/'.length)] = fs.readFileSync(file, 'utf8')
+    }
   }
+  if (fs.existsSync('/home')) visit('/home')
   return files
 }
 
@@ -76,6 +81,9 @@ async function bundle(entry) {
 }
 
 async function execute(payload, loadSubprocess) {
+  if (!payload.control && typeof SharedArrayBuffer === 'undefined') {
+    throw Error('Node processes require cross-origin isolation for the shared filesystem')
+  }
   const channel = loadSubprocess && new MessageChannel()
   if (channel) {
     let queue = Promise.resolve()
@@ -85,19 +93,11 @@ async function execute(payload, loadSubprocess) {
         .then(result => channel.port1.postMessage({ id, ...result }))
     }
   }
-  let result
   try {
-    const execute = payload.control ? payload : { ...payload, files: fs.files, ...metadata() }
-    result = await request({ execute, subprocess: channel?.port2 }, channel ? [channel.port2] : [])
+    return await request({ execute: payload, subprocess: channel?.port2 }, channel ? [channel.port2] : [])
   } finally {
     channel?.port1.close()
   }
-  if (result.directories) {
-    for (const file of result.removed) delete fs.files[file]
-    Object.assign(fs.files, result.changes)
-    restore(result)
-  }
-  return { text: result.text, failed: result.failed, exitCode: result.exitCode, previewURL: result.previewURL }
 }
 
 function commands(env, depth = 0) {
@@ -108,7 +108,7 @@ function commands(env, depth = 0) {
     }
     let executable = resolveExecutable(program, cwd, env)
     if (loadFiles && !trusted[executable] && executable !== '/bin/rolldown') {
-      await installBundles()
+      await loadBundles()
       executable ??= resolveExecutable(program, cwd, env)
     }
     if (!executable) throw Error(program + ': command not found')
@@ -150,10 +150,12 @@ function commands(env, depth = 0) {
 }
 
 const shell = createShell(commands(terminalEnv), '/home', terminalEnv)
+const filesystem = serveFilesystem(bundles)
 self.onmessage = async ({ data }) => {
+  if (data.pid) return filesystem(data.pid, data.port)
   if (data.compile) {
     try {
-      data.reply.postMessage(await compile(data.compile))
+      data.reply.postMessage(await compile(data.compile, data.inline))
     } catch (error) {
       data.reply.postMessage({ error: error.message })
     } finally {
@@ -169,5 +171,5 @@ self.onmessage = async ({ data }) => {
   } catch (error) {
     result = { text: error.message, failed: true }
   }
-  postMessage({ ...result, text: result.text.trimEnd(), cwd: shell.cwd, files: snapshot() })
+  postMessage({ ...result, text: result.text.trimEnd(), cwd: shell.cwd, files: projectFiles() })
 }

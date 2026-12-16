@@ -1,7 +1,6 @@
 import { generateChunks } from './chunks.js'
 
-// Inputs come from one process's snapshot, including writes made after startup.
-// Only compiled source is shared across processes. Blob URLs belong to the sandbox.
+// Only compiled source is shared across processes. Script URLs belong to the sandbox.
 const cache = new Map()
 const maxBytes = 8 * 1024 * 1024
 let bytes = 0
@@ -29,7 +28,7 @@ function externalNamespaces(code) {
   return code
 }
 
-export async function compile(graph) {
+export async function compile(graph, inline) {
   const key = JSON.stringify(graph)
   if (cache.has(key)) return cache.get(key).chunks
   const files = new Map()
@@ -64,7 +63,7 @@ export async function compile(graph) {
     }],
   })
   try {
-    const output = await generateChunks(build, edges)
+    const output = await generateChunks(build, edges, inline)
     const chunks = output.map(({ fileName, facadeModuleId, code }) => ({ fileName, facadeModuleId, code }))
     const size = 2 * (key.length + chunks.reduce((n, chunk) => n + chunk.code.length, 0))
     if (size <= maxBytes && !cache.has(key)) {

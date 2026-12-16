@@ -37,7 +37,7 @@ function cyclic(edges, group) {
   return group.length > 1 || edges.get(group[0]).includes(group[0])
 }
 
-export async function generateChunks(build, edges) {
+export async function generateChunks(build, edges, inline = false) {
   const groups = new Map()
   for (const group of components(edges)) {
     if (!cyclic(edges, group)) continue
@@ -45,8 +45,9 @@ export async function generateChunks(build, edges) {
     for (const id of group) groups.set(id, name)
   }
   // Generated helpers and shared chunks can introduce new edges. Verify what
-  // Rolldown actually emitted before the sandbox creates immutable Blob URLs.
-  for (const fallback of [false, true]) {
+  // Rolldown emitted before linking. For data: URLs, group the graph up front
+  // so shared dependencies aren't recursively embedded in every importer.
+  for (const fallback of inline ? [true] : [false, true]) {
     const options = { format: 'es', entryFileNames: '[name]-[hash].js' }
     if (groups.size || fallback) {
       options.strictExecutionOrder = true

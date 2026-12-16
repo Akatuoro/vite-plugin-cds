@@ -13,6 +13,15 @@
         const url = new URL(location.href)
         url.hostname = previewHosts.editor.hostname
         location.replace(url)
+      } else if (self === top && navigator.vendor === 'Apple Computer, Inc.') {
+        // Safari partitions the preview worker by the top-level origin.
+        const tab = new URL('/__preview-tab.html', previewHosts.editor)
+        tab.hash = location.href
+        location.replace(tab)
+      } else if (self !== top && navigator.vendor === 'Apple Computer, Inc.' && !history.state?.retried) {
+        // The first iframe navigation can race Safari's service worker activation.
+        history.replaceState({ retried: true }, '')
+        location.reload()
       } else {
         document.addEventListener('DOMContentLoaded', () => {
           document.body.textContent = 'Preview session ended'

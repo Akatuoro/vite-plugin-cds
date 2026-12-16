@@ -1,3 +1,4 @@
+import { script, scriptURL } from './scripts.js'
 import { request } from './common.js'
 import { parse } from 'es-module-lexer/js'
 import fs from '../polyfills/fs/index.js'
@@ -39,11 +40,11 @@ function commonJS(source) {
   return source
 }
 
-function moduleURL(source, file) {
-  return URL.createObjectURL(new Blob([source, '\n//# sourceURL=' + encodeURI(file)], { type: 'text/javascript' }))
-}
+export function moduleLoader(builtins, resolution, inline) {
+  function moduleURL(source, file) {
+    return scriptURL(script(source + '\n//# sourceURL=' + encodeURI(file), inline))
+  }
 
-export function moduleLoader(builtins, resolution) {
   const cache = Object.create(null)
   let mainModule
   function createRequire(parent) {
@@ -125,7 +126,8 @@ export function moduleLoader(builtins, resolution) {
       const names = Object.keys(value ?? {}).filter(key => key !== 'default' && /^[\w$]+$/.test(key))
       source = 'const value = globalThis.require(' + JSON.stringify(file) + '); export default value;\n'
       source += names.map((key, i) => `const v${i}=value[${JSON.stringify(key)}]; export {v${i} as ${JSON.stringify(key)}};`).join('\n')
-      urls.set(id, moduleURL(source, file))
+      const url = moduleURL(source, file)
+      urls.set(id, () => url)
       return external
     }
 
@@ -155,27 +157,27 @@ export function moduleLoader(builtins, resolution) {
     collect(id, graph)
     if (!graph.size) return urls.get(id)
     const chunks = await request({ compile: [...graph.values()] })
-    const outputs = new Map()
+    // Materialize only imported chunks. On Safari even a tiny entry wrapper
+    // embeds its dependency's full data URL, and most wrappers are never used.
+    const outputs = new Map(chunks.map(chunk => [chunk.fileName, chunk]))
     function chunkURL(name) {
       if (name.startsWith('runtime:')) {
         const key = decodeURIComponent(name.slice(8).replace(/^esm:/, ''))
         if (!urls.has(key)) throw Error('Missing external module: ' + key)
-        return urls.get(key)
+        return urls.get(key)()
       }
-      const url = outputs.get(name.replace(/^\.\//, ''))
-      if (!url) throw Error('Missing output chunk: ' + name)
-      return url
-    }
-    // The compiler sends dependencies first, including any shared helpers.
-    for (const chunk of chunks) {
+      const chunk = outputs.get(name.replace(/^\.\//, ''))
+      if (!chunk) throw Error('Missing output chunk: ' + name)
+      if (chunk.url) return chunk.url
       let code = chunk.code
       for (const { s, e, d, n } of parse(code)[0].reverse()) {
         if (d === -1) code = code.slice(0, s) + chunkURL(n) + code.slice(e)
       }
-      outputs.set(chunk.fileName, moduleURL(code, chunk.facadeModuleId || chunk.fileName))
+      chunk.url = moduleURL(code, chunk.facadeModuleId || chunk.fileName)
+      return chunk.url
     }
-    for (const chunk of chunks) {
-      if (chunk.facadeModuleId) urls.set(chunk.facadeModuleId, outputs.get(chunk.fileName))
+    for (const { facadeModuleId, fileName } of chunks) {
+      if (facadeModuleId) urls.set(facadeModuleId, () => chunkURL(fileName))
     }
     if (!urls.has(id)) throw Error('Missing entry for ' + id)
     return urls.get(id)
@@ -187,10 +189,10 @@ export function moduleLoader(builtins, resolution) {
     // recursively request another compilation while this module evaluates.
     const linked = compiling.then(() => link(id))
     compiling = linked.catch(() => {})
-    const task = linked.then(async url => {
+    const task = linked.then(async getURL => {
       const facade = urls.get('namespace:' + id)
-      if (facade) return (await import(/* @vite-ignore */ facade)).namespace
-      return import(/* @vite-ignore */ url)
+      if (facade) return (await import(/* @vite-ignore */ facade())).namespace
+      return import(/* @vite-ignore */ getURL())
     })
     pending.add(task)
     try { return await task } finally { pending.delete(task) }

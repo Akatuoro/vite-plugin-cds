@@ -57,17 +57,19 @@ async function useRegistry(route) {
 }
 
 export async function run(page, command) {
+  const status = page.locator('#status')
+  await expect(status).toHaveAttribute('data-state', 'ready')
   const terminal = page.getByLabel('Terminal')
   await terminal.fill(command)
   await terminal.press('Enter')
-  await expect(terminal).toBeEnabled({ timeout: 30000 })
+  await expect(status).toHaveAttribute('data-state', 'ready', { timeout: 30000 })
   return page.getByRole('log').locator('div').last()
 }
 
 export const test = base.extend({
   page: async ({ page }, use) => {
     await page.goto('/')
-    await expect(page.getByLabel('Terminal')).toBeEnabled()
+    await expect(page.locator('#status')).toHaveAttribute('data-state', 'ready')
     await use(page)
   },
   context: async ({ context }, use) => {

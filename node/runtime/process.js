@@ -1,4 +1,6 @@
-import { builtins as core, createProcess, metadata, restore, timer } from './common.js'
+import { scriptURL } from './scripts.js'
+import { connectFilesystem } from './remote-fs.js'
+import { builtins as core, createProcess, mountReadOnly, mountSystem, timer } from './common.js'
 import { moduleLoader } from './modules.js'
 import * as httpCommon from '../polyfills/http-common.js'
 import * as http from '../polyfills/http.js'
@@ -12,9 +14,8 @@ import { childProcess } from './child-process.js'
 
 const { fs, path, util, buffer: { Buffer } } = core
 
-// Each sandbox gets its own filesystem snapshot and virtual network connection.
 self.onmessage = async ({ data }) => {
-  const { files, cwd, args = [], entry, environment, subprocess, networkPort, sqlite } = data
+  const { disk, cwd, args = [], entry, environment, subprocess, networkPort, sqlite } = data
   const output = []
   let background = false
   const write = value => {
@@ -55,8 +56,6 @@ self.onmessage = async ({ data }) => {
   self.setTimeout = timer(setTimeout)
   self.setInterval = timer(setInterval)
   Object.assign(self, { process: proc, global: self, Buffer, setImmediate: setTimeout, clearImmediate: clearTimeout })
-  fs.files = Object.assign(Object.create(null), files)
-  restore(data)
   fs.cwd = cwd
   path.cwd = cwd
   fs.promises = core['fs/promises']
@@ -95,19 +94,20 @@ self.onmessage = async ({ data }) => {
       },
     },
   }
-  const { createRequire, run, idle } = moduleLoader(builtins, resolution)
+  const { createRequire, run, idle } = moduleLoader(builtins, resolution, data.inline)
   function result(code) {
-    const changes = Object.fromEntries(Object.entries(fs.files).filter(([name, value]) => files[name] !== value))
-    const removed = Object.keys(files).filter(name => !Object.hasOwn(fs.files, name))
-    return {
-      text: output.join(''), exitCode: Number(code), failed: Boolean(Number(code)),
-      changes, removed, ...metadata(),
-    }
+    return { text: output.join(''), exitCode: Number(code), failed: Boolean(Number(code)) }
   }
 
   try {
+    const { remote, bundles } = await connectFilesystem(disk)
+    fs.mount('/home', remote)
+    fs.mount('/usr', remote)
+    fs.mkdirSync('/tmp')
+    mountSystem()
+    if (Object.keys(bundles).length) mountReadOnly('/opt', bundles)
     if (sqlite) {
-      const url = URL.createObjectURL(new Blob([sqlite.source], { type: 'text/javascript' }))
+      const url = scriptURL(sqlite.source)
       try {
         const { createSqliteDriver } = await import(/* @vite-ignore */ url)
         const driver = createSqliteDriver(sqlite.wasmBinary)
@@ -115,7 +115,7 @@ self.onmessage = async ({ data }) => {
         builtins.sqlite = { DatabaseSync }
         builtins['better-sqlite3'] = driver
       } finally {
-        URL.revokeObjectURL(url)
+        if (url.startsWith('blob:')) URL.revokeObjectURL(url)
       }
     }
     self.require = createRequire(entry)
@@ -130,6 +130,7 @@ self.onmessage = async ({ data }) => {
     postMessage({ ...result(proc.exitCode ?? 0), listening: background })
     output.length = 0
   } catch (error) {
-    postMessage({ text: output.join('') + (error.stack || error.message || String(error)), failed: true })
+    const message = error.stack?.includes(error.message) ? error.stack : String(error)
+    postMessage({ text: output.join('') + message, failed: true })
   }
 }
