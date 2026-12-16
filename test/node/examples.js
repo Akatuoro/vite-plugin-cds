@@ -17,11 +17,11 @@ export const examples = [
   {
     id: 'cap', label: 'CAP bookshop', file: catalog,
     description: 'cds init --add nodejs,sample && cds serve',
-    commands: files => Object.hasOwn(files, catalog)
-      ? ['cd bookshop && cds serve']
-      : [
-          'npm install -g @sap/cds-dk@10.2.1',
-          'mkdir bookshop && cd bookshop && cds init --add nodejs,sample && cds serve',
-        ],
+    commands: (files, hasCds) => [
+      ...hasCds ? [] : ['npm install -g @sap/cds-dk@10.2.1'],
+      Object.hasOwn(files, catalog)
+        ? 'cd bookshop && cds serve'
+        : 'mkdir -p bookshop && cd bookshop && cds init --add nodejs,sample && cds serve',
+    ],
   },
 ]

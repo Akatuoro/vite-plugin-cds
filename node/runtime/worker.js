@@ -1,3 +1,4 @@
+import { beginCommand, interrupt, signal } from './interrupt.js'
 import { trusted, loadFiles, loadQuery } from 'virtual:packages'
 import { serveFilesystem } from './remote-fs.js'
 import { mountReadOnly, mountSystem, request, version } from './common.js'
@@ -13,6 +14,7 @@ const bins = Object.keys(trusted)
 if (loadFiles) terminalEnv.PATH += ':/opt/bin'
 const bundles = {}
 fs.mkdirSync('/usr')
+fs.mkdirSync('/home', { recursive: true })
 mountSystem(bins)
 
 // Keep the prebuilt packages as immutable Blob handles across workers.
@@ -27,18 +29,48 @@ function loadBundles() {
 // Leave startup independent of the network. Commands surface any load errors.
 setTimeout(() => Promise.allSettled([...Object.values(trusted).map(load => load()), loadFiles && loadBundles()]), 0)
 
+const decoder = new TextDecoder('utf8', { fatal: true, ignoreBOM: true })
+
 function projectFiles() {
   const files = Object.create(null)
   function visit(dir) {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (entry.name.startsWith('.')) continue
+      if (entry.name.startsWith('.') && (dir.includes('/node_modules') || ['.npm', '.cache', '.git'].includes(entry.name))) continue
       const file = dir + '/' + entry.name
       if (entry.isDirectory()) visit(file)
-      else if (entry.isFile()) files[file.slice('/home/'.length)] = fs.readFileSync(file, 'utf8')
+      else if (entry.isFile()) {
+        const name = file.slice('/home/'.length)
+        const content = fs.readFileSync(file)
+        if (typeof content === 'string') files[name] = content
+        else {
+          try { files[name] = decoder.decode(content) }
+          catch { files[name] = content }
+        }
+      }
     }
   }
   if (fs.existsSync('/home')) visit('/home')
   return files
+}
+
+function changeFile({ from, to }) {
+  for (const name of [from, to]) {
+    if (name === undefined) continue
+    if (name.split('/').some(part => !part || ['.', '..', 'node_modules', '.git', '.cache', '.npm'].includes(part))) {
+      throw Error('Enter a file path inside the project, outside dependency and cache folders.')
+    }
+  }
+  if (!from && !to) throw Error('A file name is required')
+  const source = '/home/' + from
+  if (from && !fs.lstatSync(source).isFile()) throw Error('Select a regular file')
+  if (!to) return fs.unlinkSync(source)
+  const target = '/home/' + to
+  const parent = path.dirname(target)
+  fs.mkdirSync(parent, { recursive: true })
+  if (fs.realpathSync(parent) !== parent) throw Error('Choose a project folder instead of a link')
+  if (fs.lstatSync(target, { throwIfNoEntry: false })) throw Error('That name is already in use')
+  if (from) fs.renameSync(source, target)
+  else fs.writeFileSync(target, '')
 }
 
 function memoryPlugin() {
@@ -102,6 +134,7 @@ async function execute(payload, loadSubprocess) {
 
 function commands(env, depth = 0) {
   return async ([program, ...args], cwd) => {
+    signal.throwIfAborted()
     if (['ports', 'kill', 'preview'].includes(program)) return execute({ control: program, args })
     if (program === 'help') {
       return { text: ['pwd  ls  cd  mkdir  cat  echo  rm  node  ports  preview <port>  kill <pid>  rolldown', ...bins.map(file => path.basename(file))].join('  ') + '\n' }
@@ -133,6 +166,7 @@ function commands(env, depth = 0) {
       const entry = path.resolve(cwd, input)
       if (entry === target) throw Error('Choose a different output file from the entry')
       const { code, moduleIds: { length: modules } } = await bundle(entry)
+      signal.throwIfAborted()
       fs.writeFileSync(target, code)
       const stats = { bytes: new Blob([code]).size, modules }
       const text = `Built ${output} · ${stats.bytes} bytes · ${modules} module${modules === 1 ? '' : 's'}\n`
@@ -150,8 +184,17 @@ function commands(env, depth = 0) {
 }
 
 const shell = createShell(commands(terminalEnv), '/home', terminalEnv)
-const filesystem = serveFilesystem(bundles)
+// Commands already return their files. Coalesce writes from background servers.
+let running = false, refresh
+const filesystem = serveFilesystem(bundles, () => {
+  if (running || refresh) return
+  refresh = setTimeout(() => {
+    refresh = undefined
+    if (!running) postMessage({ changed: projectFiles() })
+  }, 100)
+})
 self.onmessage = async ({ data }) => {
+  if (data.interrupt) return interrupt()
   if (data.pid) return filesystem(data.pid, data.port)
   if (data.compile) {
     try {
@@ -163,13 +206,19 @@ self.onmessage = async ({ data }) => {
     }
     return
   }
+  running = true
+  beginCommand()
   let result
   try {
     Object.assign(terminalEnv, data.env)
     for (const [name, code] of Object.entries(data.sources)) fs.writeFileSync(path.resolve('/home', name), code)
+    if (data.change) changeFile(data.change)
     result = await shell.run(data.command)
   } catch (error) {
     result = { text: error.message, failed: true }
   }
-  postMessage({ ...result, text: result.text.trimEnd(), cwd: shell.cwd, files: projectFiles() })
+  running = false
+  if (signal.aborted) result = { failed: true, text: '^C' }
+  postMessage({ ...result, text: result.text.trimEnd(), cwd: shell.cwd, files: projectFiles(),
+    bins: fs.existsSync('/usr/local/bin') ? fs.readdirSync('/usr/local/bin') : [] })
 }

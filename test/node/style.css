@@ -253,7 +253,7 @@ iframe { position: absolute; width: 100%; height: 100%; border: 0; display: bloc
 #preview-empty p { font-size: 13px; color: #625772; margin-top: 5px }
 footer { min-width: 0; border-top: 1px solid var(--line); background: #15141e }
 .terminal-heading { min-height: 37px; padding: 0 26px }
-#clear, #sign-out, #server-home {
+nav #new-file, .file-actions button, #stop, #clear, #sign-out, #server-home {
   border: 0;
   background: none;
   padding: 3px 6px;
@@ -309,6 +309,7 @@ input:focus-visible { box-shadow: inset 0 -1px #746391 }
   nav h2 { min-height: 34px }
   #files { max-height: 150px }
   #project-files { display: flex; flex-wrap: wrap; gap: 3px }
+  #project-files details { width: 100% }
   #project-files button { width: auto; max-width: 100%; padding: 4px 7px }
 }
 @media (max-width: 420px) {
@@ -316,11 +317,29 @@ input:focus-visible { box-shadow: inset 0 -1px #746391 }
   .brand p { font-size: 10px }
 }
 
-#basic-auth { max-width: min(390px, 92vw); border: 1px solid var(--line); background: var(--panel); border-radius: 12px; padding: 22px }
-#basic-auth::backdrop { background: #07061299 }
-#basic-auth form { display: grid; gap: 14px; padding: 0; border: 0; font: 14px/1.5 var(--sans) }
-#basic-auth h2 { margin: 0; font-size: 18px }
-#basic-auth p { color: var(--muted); margin: 0; font-size: 13px }
-#basic-auth input { margin-top: 4px; background: var(--canvas); border: 1px solid var(--line); border-radius: 6px; padding: 7px }
-#basic-auth div { display: flex; justify-content: flex-end; gap: 12px }
-#basic-auth button[type=button] { border: 0; background: transparent }
+dialog { max-width: min(390px, 92vw); border: 1px solid var(--line); background: var(--panel); border-radius: 12px; padding: 22px }
+dialog::backdrop { background: #07061299 }
+dialog form { display: grid; gap: 14px; padding: 0; border: 0; font: 14px/1.5 var(--sans) }
+dialog h2 { margin: 0; font-size: 18px }
+dialog p { color: var(--muted); margin: 0; font-size: 13px }
+dialog input { margin-top: 4px; background: var(--canvas); border: 1px solid var(--line); border-radius: 6px; padding: 7px }
+dialog div { display: flex; justify-content: flex-end; gap: 12px }
+dialog button[type=button] { border: 0; background: transparent }
+
+nav h2 { justify-content: space-between }
+nav #new-file { width: auto; font-family: var(--sans); color: var(--accent); white-space: nowrap }
+.file-actions { display: flex; align-items: center; gap: 4px; white-space: nowrap }
+.file-actions button:hover, #stop:hover { background: var(--selected); border-radius: 4px }
+#stop, #delete-file:hover, #file-dialog [role=alert] { color: #ffa9a3 }
+#stop { margin-right: 10px }
+#stop::before { content: ''; display: inline-block; width: 8px; height: 8px; background: currentColor; margin-right: 6px; border-radius: 1px }
+#new-file::before { content: '+' / ''; margin-right: -4px }
+#file-dialog { width: 380px; overflow-wrap: anywhere }
+#file-dialog [role=alert]:empty { display: none }
+#file-dialog .danger { background: #ffa9a3 }
+#file-dialog .danger:hover { background: #ffc0bc }
+@media (max-width: 920px) {
+  nav h2 { padding: 0 8px; gap: 2px }
+  .editor-heading { gap: 4px; padding-right: 5px }
+  .editor-tab { padding: 0 8px }
+}

@@ -1,8 +1,9 @@
+import { openProject } from './storage.js'
 import { httpFrame } from './http-frame.js'
 import { examples } from './examples.js'
 import { createRuntime } from '../../node/runtime/index.js'
 
-const input = document.querySelector('input')
+const input = document.querySelector('footer input')
 const editor = document.querySelector('textarea')
 const log = document.querySelector('[role="log"]')
 const project = document.querySelector('#project-files')
@@ -19,10 +20,17 @@ const serverHome = document.querySelector('#server-home')
 const bundleButton = document.querySelector('#bundle')
 const execute = createRuntime({
   print, env: { CDS_FEATURES_LIVE_RELOAD: 'false' },
-  preview: server.controls,
+  preview: server.controls, onFiles: syncFiles,
 })
 
-const dirty = new Map([
+const newFile = document.querySelector('#new-file')
+const renameFile = document.querySelector('#rename-file')
+const deleteFile = document.querySelector('#delete-file')
+const stop = document.querySelector('#stop')
+const saveStatus = document.querySelector('#save-status')
+let save = () => {}
+let bins = []
+let dirty = new Map([
   ['index.js', "console.log('Hello from Node!')\n"],
   ['package.json', JSON.stringify({
     name: 'playground', version: '1.0.0', private: true, scripts: { build: 'rolldown index.js -o dist/bundle.js' },
@@ -35,7 +43,8 @@ let active
 let cwd = '/home'
 let files = {}
 let fileList = []
-let busy = false
+let busy = true
+let running = false
 let workerFailed = false
 
 function prompt() {
@@ -56,10 +65,13 @@ function fileType(name) {
   return name.match(/\.([^./]+)$/)?.[1].toUpperCase() ?? 'TXT'
 }
 
+function dependency(name) {
+  return name.split('/').includes('node_modules')
+}
+
 function editable(name) {
-  return !name.startsWith('node_modules/') &&
-    !/(?:^|\/)(?:package-lock\.json|bundle\.js)$/.test(name) &&
-    /\.(?:js|jsx|mjs|cjs|txt|json|cds|csv)$/.test(name)
+  return !dependency(name) && typeof (dirty.get(name) ?? files[name]) === 'string' &&
+    !/(?:^|\/)(?:package-lock\.json|bundle\.js)$/.test(name)
 }
 
 function updateGutter() {
@@ -72,14 +84,20 @@ function selectFile(name) {
   if (name !== undefined && !fileList.includes(name)) return
   const changed = active !== name
   active = name
+  if (changed) {
+    try { sessionStorage.setItem('active-file', name ?? '') } catch {}
+  }
   for (const button of document.querySelectorAll('nav button[data-path]')) {
-    button.setAttribute('aria-pressed', String(button.dataset.path === active))
+    const selected = button.dataset.path === active
+    button.setAttribute('aria-pressed', String(selected))
+    if (selected && changed && button.parentElement.matches('details')) button.parentElement.open = true
   }
   document.querySelector('#filename').textContent = name ?? 'No file selected'
   document.querySelector('#file-type').textContent = name ? fileType(name) : ''
   editor.readOnly = !name || !editable(name)
   document.querySelector('#editor-mode').textContent = name && editor.readOnly ? 'Read only' : ''
-  const value = dirty.get(name) ?? files[name] ?? ''
+  const content = name ? dirty.get(name) ?? files[name] : ''
+  const value = typeof content === 'string' ? content : 'Binary file'
   if (editor.value !== value) editor.value = value
   if (changed) editor.scrollTop = editor.scrollLeft = 0
   updateActions()
@@ -89,7 +107,7 @@ function selectFile(name) {
 function listFiles() {
   const next = [...new Set([...Object.keys(files), ...dirty.keys()])].sort()
   if (next.length !== fileList.length || next.some((name, index) => name !== fileList[index])) {
-    const open = new Set([...packages.querySelectorAll('details[open]')].map(folder => folder.dataset.path))
+    const open = new Map([...document.querySelectorAll('nav details[data-path]')].map(folder => [folder.dataset.path, folder.open]))
     const projectContent = document.createDocumentFragment()
     const packageContent = document.createDocumentFragment()
     const groups = new Map()
@@ -105,17 +123,19 @@ function listFiles() {
       icon.textContent = type === 'JSON' ? '{ }' : type
       icon.dataset.type = type
       const label = document.createElement('span')
-      if (name.startsWith('node_modules/')) {
+      button.title = name
+      if (name.includes('/')) {
         const dir = name.slice(0, name.lastIndexOf('/'))
         if (!groups.has(dir)) {
           const folder = document.createElement('details')
           folder.dataset.path = dir
-          folder.open = open.has(dir)
+          folder.open = open.get(dir) ?? !dependency(name)
           const summary = document.createElement('summary')
           summary.textContent = dir
           folder.append(summary)
           groups.set(dir, folder)
-          packageContent.append(folder)
+          const parent = dependency(name) ? packageContent : projectContent
+          parent.append(folder)
         }
         label.textContent = name.slice(dir.length + 1)
         groups.get(dir).append(button)
@@ -125,7 +145,7 @@ function listFiles() {
       }
       button.append(icon, label)
     }
-    const showPackages = groups.size > 0
+    const showPackages = packageContent.childElementCount > 0
     if (showPackages && dependencies.hidden) dependencies.open = true
     dependencies.hidden = !showPackages
     project.replaceChildren(projectContent)
@@ -137,6 +157,7 @@ function listFiles() {
 
 editor.addEventListener('input', () => {
   dirty.set(active, editor.value)
+  save([[active, editor.value]])
   updateGutter()
 })
 editor.addEventListener('scroll', () => { lineNumbers.scrollTop = editor.scrollTop })
@@ -188,7 +209,24 @@ function describeStats({ bytes, modules }) {
   return `${bytes.toLocaleString()} B · ${modules.toLocaleString()} ${modules === 1 ? 'module' : 'modules'}`
 }
 
-async function send(command) {
+function syncFiles(next, sources = {}) {
+  const previous = files
+  files = next
+  for (const [name, sent] of Object.entries(sources)) {
+    if (dirty.get(name) === sent) dirty.delete(name)
+  }
+  const changes = []
+  for (const name of new Set([...Object.keys(previous), ...Object.keys(files), ...Object.keys(sources)])) {
+    if (dependency(name) || dirty.has(name)) continue
+    const content = Object.hasOwn(files, name) ? files[name] : undefined
+    const saved = Object.hasOwn(sources, name) ? sources[name] : previous[name]
+    if (content !== saved) changes.push([name, content])
+  }
+  save(changes)
+  listFiles()
+}
+
+async function send(command, change) {
   if (command) {
     print(prompt() + ' ' + command, 'command')
     history.push(command)
@@ -196,14 +234,12 @@ async function send(command) {
     draft = input.value = ''
   }
   const sources = Object.fromEntries(dirty)
-  const data = await execute(command, sources)
+  const data = await execute(command, sources, change)
+  bins = data.bins
   cwd = data.cwd
   document.querySelector('#prompt').textContent = prompt()
-  files = data.files
-  for (const [name, sent] of Object.entries(sources)) {
-    if (dirty.get(name) === sent) dirty.delete(name)
-  }
-  listFiles()
+  syncFiles(data.files, sources)
+  if (change?.to && !data.failed) selectFile(change.to)
   if (typeof data.preview === 'string') {
     showPreview(data.preview, data.stats)
   }
@@ -214,7 +250,7 @@ async function send(command) {
     document.querySelector('#preview-empty').hidden = true
     document.querySelector('#build-stats').textContent = ''
   }
-  print(data.text, data.failed ? 'error' : '')
+  if (!change) print(data.text, data.failed ? 'error' : '')
   return data
 }
 
@@ -223,7 +259,8 @@ serverHome.addEventListener('click', server.home)
 async function run(...commands) {
   if (busy) return
   const fromTerminal = document.activeElement === input
-  setBusy(true, commands[0] ? 'Running' : 'Starting')
+  running = Boolean(commands[0])
+  setBusy(true, running ? 'Running' : 'Starting')
   try {
     for (const command of commands) {
       if ((await send(command)).failed) return
@@ -234,6 +271,7 @@ async function run(...commands) {
     print(error.message, 'error')
     setBusy(true, 'Worker stopped')
   } finally {
+    running = false
     if (!workerFailed) {
       setBusy(false)
       if (fromTerminal && document.activeElement === document.body) input.focus()
@@ -252,14 +290,15 @@ async function runExample() {
   const example = selectExample()
   if (example.source && !fileList.includes(example.file)) {
     dirty.set(example.file, example.source)
+    save([[example.file, example.source]])
     listFiles()
   }
-  const commands = example.commands(files)
+  const commands = example.commands(files, bins.includes('cds'))
   if (cwd !== '/home') commands.unshift('cd /home')
   if (await run(...commands)) selectFile(example.file)
 }
 
-document.querySelector('form').addEventListener('submit', event => {
+input.form.addEventListener('submit', event => {
   event.preventDefault()
   if (input.value.trim()) run(input.value.trim())
 })
@@ -274,6 +313,11 @@ input.addEventListener('keydown', event => {
 })
 document.querySelector('#clear').addEventListener('click', () => log.replaceChildren())
 function updateActions() {
+  newFile.disabled = busy
+  renameFile.hidden = deleteFile.hidden = !active || dependency(active)
+  renameFile.disabled = deleteFile.disabled = busy
+  stop.hidden = !running && !serverPid()
+  stop.textContent = running ? 'Stop' : 'Stop server'
   const script = active && editable(active) && /\.(js|jsx|mjs|cjs)$/.test(active)
   bundleButton.disabled = busy || !script
   runButton.disabled = bundleButton.disabled || active.endsWith('.jsx')
@@ -290,4 +334,107 @@ runExampleButton.addEventListener('click', runExample)
 for (const { id, label } of examples) picker.append(new Option(label, id))
 picker.addEventListener('change', selectExample)
 selectExample()
-run('')
+start()
+
+async function start() {
+  setBusy(true, 'Starting')
+  try {
+    const project = await openProject(dirty, saveStatus)
+    dirty = project.files
+    files = Object.fromEntries(dirty)
+    save = project.save
+  } catch {
+    saveStatus.textContent = 'Storage unavailable · Changes last until reload'
+  }
+  try { active = sessionStorage.getItem('active-file') } catch {}
+  busy = false
+  await run('')
+  if (files['package.json']) {
+    try {
+      const pkg = JSON.parse(files['package.json'])
+      if (Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).length) {
+        print('Run npm install to restore dependencies.')
+      }
+    } catch {}
+  }
+}
+
+function serverPid() {
+  const links = server.controls.origins
+  return (links.querySelector('[aria-current]') ?? links.lastElementChild)?.dataset.pid
+}
+
+new MutationObserver(() => {
+  if (!serverHome.hidden && !server.controls.origins.querySelector('[aria-current]')) {
+    server.reset()
+    preview.hidden = serverHome.hidden = true
+    preview.removeAttribute('src')
+    document.querySelector('#preview-empty').hidden = false
+  }
+  updateActions()
+}).observe(server.controls.origins, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-current'] })
+
+function interrupt() {
+  if (running) execute.interrupt()
+  else if (!busy && serverPid()) run('kill ' + serverPid())
+}
+stop.addEventListener('click', interrupt)
+document.addEventListener('keydown', event => {
+  if (!event.ctrlKey || event.key !== 'c' || event.metaKey || event.altKey || document.querySelector('dialog[open]')) return
+  if (window.getSelection().toString() || event.target.selectionStart !== event.target.selectionEnd) return
+  if (event.target === input && input.value && !running) {
+    input.value = ''
+    return
+  }
+  if (stop.hidden) return
+  event.preventDefault()
+  interrupt()
+})
+
+const dialog = document.querySelector('#file-dialog')
+const pathInput = dialog.querySelector('input')
+const confirmFile = dialog.querySelector('[type=submit]')
+const fileError = dialog.querySelector('[role=alert]')
+dialog.querySelector('[type=button]').onclick = () => dialog.close()
+newFile.onclick = () => editFile('Create')
+renameFile.onclick = () => editFile('Rename')
+deleteFile.onclick = () => editFile('Delete')
+
+function editFile(action) {
+  const deleting = action === 'Delete'
+  const from = action === 'Create' ? undefined : active
+  dialog.querySelector('h2').textContent = from ? action + ' file' : 'New file'
+  dialog.querySelector('label').hidden = pathInput.disabled = deleting
+  dialog.querySelector('#file-hint').textContent = deleting
+    ? 'Delete “' + from + '”? This cannot be undone.'
+    : 'Use a path like src/app.js to create folders.'
+  pathInput.value = from ?? ''
+  fileError.textContent = ''
+  confirmFile.textContent = action
+  confirmFile.classList.toggle('danger', deleting)
+  dialog.showModal()
+  if (deleting) dialog.querySelector('[type=button]').focus()
+  else pathInput.select()
+  dialog.querySelector('form').onsubmit = async event => {
+    event.preventDefault()
+    if (busy) return
+    const to = deleting ? undefined : pathInput.value.trim()
+    if (to === from) return dialog.close()
+    setBusy(true)
+    try {
+      const result = await send('', { from, to })
+      if (result.failed) {
+        fileError.textContent = result.text
+        return
+      }
+      dialog.close()
+      if (active) editor.focus()
+      project.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest' })
+    } catch (error) {
+      fileError.textContent = error.message
+    } finally {
+      setBusy(false)
+      if (!active && !dialog.open) newFile.focus()
+    }
+  }
+}

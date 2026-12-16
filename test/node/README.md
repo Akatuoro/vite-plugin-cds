@@ -15,7 +15,10 @@ Open [http://localhost:8080](http://localhost:8080). The container listens on `P
 
 ## Working in the playground
 
-The project starts with `index.js` and `package.json` in `/home`. Edits are written to the virtual filesystem before the next command. Reloading the tab discards the project.
+The project starts with `index.js` and `package.json` in `/home`. Edits autosave in this browser and reach the virtual filesystem before the next command. Check the message below the playground title before closing the tab.
+
+- **New file** accepts a name or a path like `src/app.js`. Select a file to rename, move or delete it. Entering a new path in **Rename** moves the file. Missing folders are created automatically.
+- **Stop** or Ctrl+C interrupts a running command. When idle, **Stop server** stops the displayed server or the most recent one if no server is selected. Ctrl+C preserves the normal copy shortcut for selected text and clears a pending terminal draft first.
 
 - **Run Node** executes the selected script in a sandbox and prints output in the terminal. Use Ctrl/⌘ + Enter.
 - **Bundle & preview** bundles the selected file with Rolldown and opens it in a browser frame. Use Ctrl/⌘ + Shift + Enter. JSX defaults to bundling with either shortcut.
@@ -23,6 +26,12 @@ The project starts with `index.js` and `package.json` in `/home`. Edits are writ
 - **CAP bookshop** installs the global CDS toolkit, creates `/home/bookshop`, then runs `cds init --add nodejs,sample && cds serve` inside it. Subsequent runs reuse the generated project. Edit the service and run `cds serve` to restart it.
 
 Use `help` for terminal commands and the arrow keys for history. The worker loads npm and npx in the background. Run `npm --version` before going offline to confirm the CLI is ready.
+
+### After a reload
+
+The explorer restores regular project files from IndexedDB for the same browser profile and editor origin, including the port. The last selected file is remembered per tab. Tabs have separate running processes and share saved files. Reload to pick up another tab's changes. If two tabs edit the same file, the last save wins.
+
+Installed packages, global tools, empty directories, symlinks, file permissions and the `.git`, `.npm` and `.cache` folders are temporary. Run `npm install` to restore dependencies from the saved manifest and lockfile, or rerun an example. The CAP example reinstalls the CLI and keeps your edited bookshop. Clearing site data removes the saved project.
 
 ## HTTP previews
 

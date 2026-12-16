@@ -1,3 +1,4 @@
+import { signal } from '../interrupt.js'
 import { resolveExecutable } from '../executable.js'
 import { unpackTar } from 'modern-tar'
 import { Buffer } from '../../polyfills/buffer.js'
@@ -9,7 +10,7 @@ async function download(uri, options = {}) {
   const url = new URL(uri)
   if (url.origin !== 'https://registry.npmjs.org') throw Error('Unsupported registry')
   const response = await fetch(url, {
-    credentials: 'omit', redirect: 'error', signal: options.signal,
+    credentials: 'omit', redirect: 'error', signal: options.signal && signal ? AbortSignal.any([options.signal, signal]) : signal ?? options.signal,
     headers: { accept: options.headers?.accept ?? '*/*' },
   })
   if (!response.ok) throw Object.assign(Error(`GET ${url} returned ${response.status}`), {
@@ -44,6 +45,7 @@ async function extract(spec, dest, { resolved, integrity }) {
 
   const tar = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))
   for (const { header, data } of await unpackTar(tar)) {
+    signal?.throwIfAborted()
     if (header.type === 'directory') continue
     const [root, ...parts] = header.name.split('/')
     if (root !== 'package' || !parts.length || parts.some(p => !p || p === '.' || p === '..') ||

@@ -6,10 +6,11 @@ const READY = 0, REVISION = 1, LENGTH = 2, TYPE = 3
 const headerBytes = 4 * Int32Array.BYTES_PER_ELEMENT
 const JSON_DATA = 1, TEXT = 2, BINARY = 3, ERROR = 4
 
-export function serveFilesystem(bundles) {
+export function serveFilesystem(bundles, changed) {
   const clients = new Map()
   fs.onChange = revision => {
     for (const { state } of clients.values()) Atomics.store(state, REVISION, revision)
+    changed()
   }
   const encoder = new TextEncoder()
   return (pid, port) => {

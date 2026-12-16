@@ -36,7 +36,7 @@
   <header class="topbar">
     <div class="brand">
       <span class="brand-icon" aria-hidden="true">&gt;_</span>
-      <div><h1>Node Playground</h1><p>Browser runtime · Changes last until reload</p></div>
+      <div><h1>Node Playground</h1><p id="save-status" aria-live="polite">Opening project…</p></div>
     </div>
     <div class="header-actions">
       <span id="status" role="status"><i></i><span>Starting</span></span>
@@ -52,7 +52,7 @@
   </div>
   <main>
     <nav aria-label="File explorer">
-      <h2>Explorer</h2>
+      <h2>Explorer <button id="new-file" disabled>New file</button></h2>
       <div id="files">
         <div class="project-label"><span aria-hidden="true">⌄</span> playground</div>
         <div id="project-files"></div>
@@ -65,7 +65,11 @@
     <section class="editor-panel" aria-label="Editor">
       <div class="panel-heading editor-heading">
         <div class="editor-tab"><span id="file-type" aria-hidden="true">JS</span><h2 id="filename">index.js</h2></div>
-        <span id="editor-mode"></span>
+        <div class="file-actions">
+          <span id="editor-mode"></span>
+          <button id="rename-file" disabled>Rename</button>
+          <button id="delete-file" disabled>Delete</button>
+        </div>
       </div>
       <div class="editor-body">
         <div id="line-numbers" aria-hidden="true"></div>
@@ -91,12 +95,21 @@
     </section>
   </main>
   <footer>
-    <div class="panel-heading terminal-heading"><h2><span aria-hidden="true">&gt;_</span> Terminal</h2><button id="clear" type="button">Clear</button></div>
+    <div class="panel-heading terminal-heading"><h2><span aria-hidden="true">&gt;_</span> Terminal</h2><div><button id="stop" type="button" title="Stop (Ctrl+C)" hidden>Stop</button><button id="clear" type="button">Clear</button></div></div>
     <div class="terminal-body">
       <div role="log" tabindex="0" aria-label="Command output"></div>
       <form><span id="prompt" aria-hidden="true">~/ $</span><input aria-label="Terminal" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Enter a command or type help" disabled></form>
     </div>
   </footer>
+  <dialog id="file-dialog" aria-labelledby="file-title">
+    <form>
+      <h2 id="file-title"></h2>
+      <label>File name<input required autocomplete="off" spellcheck="false" placeholder="src/app.js"></label>
+      <p id="file-hint"></p>
+      <p role="alert"></p>
+      <div><button type="button">Cancel</button><button class="primary" type="submit"></button></div>
+    </form>
+  </dialog>
   <dialog id="basic-auth" aria-labelledby="auth-title">
     <form method="dialog" autocomplete="off">
       <h2 id="auth-title">Sign in to the preview</h2>

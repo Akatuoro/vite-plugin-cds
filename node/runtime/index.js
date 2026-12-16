@@ -18,7 +18,7 @@ async function loadSqlite() {
   return { source: script(source, inline), wasmBinary: await response.arrayBuffer() }
 }
 
-export function createRuntime({ print = console.log, preview, env } = {}) {
+export function createRuntime({ print = console.log, preview, env, onFiles } = {}) {
   const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' })
   let queue = Promise.resolve()
   let pending
@@ -28,7 +28,12 @@ export function createRuntime({ print = console.log, preview, env } = {}) {
     pending?.reject(failure)
   }
   worker.onmessage = async ({ data }) => {
-    if (!data.execute) return pending.resolve(data)
+    if (data.changed) return onFiles?.(data.changed)
+    if (!data.execute) {
+      pending.resolve(pending.cancelled ? { files: data.files, cwd: data.cwd, bins: data.bins, text: '^C', failed: true } : data)
+      pending = undefined
+      return
+    }
     try {
       data.reply.postMessage(await execute(data.execute, data.subprocess))
     } catch (error) {
@@ -72,6 +77,7 @@ export function createRuntime({ print = console.log, preview, env } = {}) {
     })
     runtime ??= script(runtimeSource + '\n//# sourceURL=node-runtime.js', true)
     payload.sqlite = await sqliteAssets
+    if (pending.cancelled) throw Error('Interrupted')
     if (payload.restartKey) {
       for (const owner of processes.values()) {
         if (owner.restartKey === payload.restartKey) owner.close()
@@ -89,7 +95,13 @@ export function createRuntime({ print = console.log, preview, env } = {}) {
       const disk = new MessageChannel()
       worker.postMessage({ pid: owner.pid, port: disk.port1 }, [disk.port1])
       registry.attach(network.port1, owner)
+      const command = pending
+      command.cancel = () => {
+        close()
+        resolve({ failed: true, text: '^C', exitCode: 130 })
+      }
       function close() {
+        clearTimeout(timer)
         worker.postMessage({ pid: owner.pid })
         processes.delete(owner.pid)
         registry.disconnect(owner)
@@ -127,6 +139,7 @@ export function createRuntime({ print = console.log, preview, env } = {}) {
             result.text += error.message + '\n'
           }
         }
+        command.cancel = undefined
         resolve(result)
       }
       frame.onload = () => frame.contentWindow.postMessage(
@@ -149,12 +162,20 @@ export function createRuntime({ print = console.log, preview, env } = {}) {
     })
   }
 
-  return function run(command, sources = {}) {
+  function run(command, sources = {}, change) {
     return queue = queue.then(() => {
       if (failure) throw failure
       pending = Promise.withResolvers()
-      worker.postMessage({ command, sources, env })
+      worker.postMessage({ command, sources, env, change })
       return pending.promise
     })
   }
+
+  run.interrupt = () => {
+    if (!pending) return
+    pending.cancelled = true
+    worker.postMessage({ interrupt: true })
+    pending.cancel?.()
+  }
+  return run
 }

@@ -30,4 +30,8 @@ Each Node process mounts the runner's `/home` and `/usr` trees, including projec
 
 Use Chrome, Chromium or Safari with the isolation headers supplied by the Vite config. Project code runs in an opaque data URL worker. Chrome launches it from a trusted same-origin frame so it can share memory with the runtime. Safari uses an opaque frame and data URLs for SQLite and ES modules. The sandbox requires shared memory over a MessagePort. Firefox currently rejects this transfer.
 
-Each runner serializes commands and retains its own in-memory filesystem and working directory. Source paths are relative to /home. Results include text, failed, cwd and a text snapshot of visible files. Pass a print callback for background output. See the [playground](../test/node/README.md) for optional HTTP previews and deployment requirements.
+Each runner serializes commands and retains its own in-memory filesystem and working directory. Source paths are relative to `/home`. Results include `text`, `failed`, `cwd`, global `bins` and a `files` snapshot. Files that cannot be decoded as UTF-8 retain their bytes. Pass `print` for background output and `onFiles` for snapshots after background writes.
+
+Call `run.interrupt()` to interrupt the current command. This closes its Node sandbox or aborts pending npm downloads. Synchronous work in the runtime worker can finish before it processes the interrupt. Completed filesystem writes remain in place. Use `kill <pid>` for a listening server.
+
+The optional third argument to `run` applies a file operation after writing sources and before running the command. Use `{ to }` to create an empty file, `{ from, to }` to rename it or `{ from }` to delete it. Existing destinations are rejected. The [playground](../test/node/README.md) handles browser storage and optional HTTP previews.

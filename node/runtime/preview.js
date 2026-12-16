@@ -119,6 +119,7 @@ export function previewBridge(registry, { origins, dialog, signOut }) {
     await Promise.all([editorWorker, bootstrap(listener, serve)])
     if (!listeners.has(listener.token)) return
     const link = listener.link
+    link.dataset.pid = listener.owner.pid
     link.href = listener.origin + '/'
     link.textContent = listener.origin
     link.target = '_blank'

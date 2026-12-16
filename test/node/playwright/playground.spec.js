@@ -97,8 +97,13 @@ test('install direct and transitive dependencies and run them in the preview', a
   await expect(page.frameLocator('iframe').locator('body')).toHaveText('false, true')
   expect(await read('bundle.js')).toContain(nested + '/index.js')
 
-  // On a fresh install npm can hoist is-number to the project root.
+  // Reload preserves the manifest and lock, but installed packages are transient.
   await page.reload()
+  await expect(page.locator('#status')).toHaveAttribute('data-state', 'ready')
+  await expect(page.locator('#dependencies')).toBeHidden()
+  expect(JSON.parse(await read('package-lock.json')).packages).toEqual(packages)
+  // Start with an empty manifest so npm can hoist is-number to the project root.
+  await run(page, 'rm package-lock.json && echo "{}" > package.json')
   await expect(await run(page, 'npm i is-odd')).toContainText('added 2 packages')
   const fresh = JSON.parse(await read('package-lock.json'))
   expect(Object.keys(fresh.packages[''].dependencies)).toEqual(['is-odd'])
