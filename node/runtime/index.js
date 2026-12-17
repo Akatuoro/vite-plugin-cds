@@ -4,7 +4,10 @@ import { createPortRegistry } from './ports.js'
 import { previewBridge } from './preview.js'
 import { script } from './scripts.js'
 
-const inline = navigator.vendor === 'Apple Computer, Inc.'
+const sandboxFrame = navigator.vendor === 'Apple Computer, Inc.'
+// Chrome can reject blob:null imports from an opaque worker on HTTPS.
+// Use data URLs for both SQLite and project modules without changing the launcher origin.
+const inline = sandboxFrame || location.protocol === 'https:'
 const scheme = inline ? 'data:' : 'blob:'
 
 // The opaque worker cannot fetch assets. Keep the original bytes in this tab
@@ -88,7 +91,7 @@ export function createRuntime({ print = console.log, preview, env, onFiles } = {
       frame.hidden = true
       // Chrome requires a same-origin bootstrap for shared memory. Only the
       // trusted launcher runs here. The data: worker has an opaque origin.
-      if (inline) frame.sandbox = 'allow-scripts'
+      if (sandboxFrame) frame.sandbox = 'allow-scripts'
       const channel = new MessageChannel()
       const network = new MessageChannel()
       const owner = { pid: nextPid++, entry: payload.entry, restartKey: payload.restartKey, close }
@@ -143,7 +146,7 @@ export function createRuntime({ print = console.log, preview, env, onFiles } = {
         resolve(result)
       }
       frame.onload = () => frame.contentWindow.postMessage(
-        { runtime, payload: { ...payload, inline, subprocess, networkPort: network.port2, disk: disk.port2 } }, inline ? '*' : location.origin,
+        { runtime, payload: { ...payload, inline, subprocess, networkPort: network.port2, disk: disk.port2 } }, sandboxFrame ? '*' : location.origin,
         [channel.port2, disk.port2, network.port2, ...(subprocess ? [subprocess] : [])],
       )
       frame.srcdoc = `<meta http-equiv="Content-Security-Policy"

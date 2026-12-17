@@ -157,7 +157,7 @@ export function moduleLoader(builtins, resolution, inline) {
     collect(id, graph)
     if (!graph.size) return urls.get(id)
     const chunks = await request({ compile: [...graph.values()] })
-    // Materialize only imported chunks. On Safari even a tiny entry wrapper
+    // Materialize only imported chunks. In inline mode even a tiny entry wrapper
     // embeds its dependency's full data URL, and most wrappers are never used.
     const outputs = new Map(chunks.map(chunk => [chunk.fileName, chunk]))
     function chunkURL(name) {
