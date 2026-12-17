@@ -15,9 +15,18 @@ Open [http://localhost:8080](http://localhost:8080). The container listens on `P
 
 ## Working in the playground
 
-The project starts with `index.js` and `package.json` in `/home`. Edits autosave in this browser and reach the virtual filesystem before the next command. Check the message below the playground title before closing the tab.
+The playground opens in the terminal. New projects include `index.js`, `src/server.js` and `package.json` in `/home`. Edits autosave in this browser and reach the virtual filesystem before the next command.
 
-- **New file** accepts a name or a path like `src/app.js`. Select a file to rename, move or delete it. Entering a new path in **Rename** moves the file. Missing folders are created automatically.
+- Run `code .` or `code src` to open a folder above the terminal. The explorer button collapses the file tree. Use the editor’s **•••** menu for file actions and bundling.
+- Run `npm start` in a new project to preview the sample server. Close the preview and click the port in the terminal header to reopen it without restarting the server.
+- Swipe left on a file or folder to reveal **Rename** and **Delete**. Swipe right or tap the row to dismiss. Drag the terminal header to resize it. Click **−** to minimize it. Click **Terminal** to maximize or restore it, or use the up arrow on the minimized bar.
+- Install the app from a supporting browser for a standalone window. Where available, enable the window controls overlay to put the playground header in the title bar.
+- Use **+** for a file or right-click a folder or blank space to create a file or folder. Press Enter to save an inline name, or Escape to cancel. Nested names such as `lib/math.js` create missing folders.
+- Right-click an item to rename, delete, copy its virtual path or open its directory in the terminal. Drag files or folders within the explorer to move them. Drop local files to import copies. Existing names are protected.
+- **Collapse all folders** folds the tree without closing the active file. Click a folder to expand it again.
+- The editor loads Shiki grammars on demand. Highlighting covers JavaScript, JSX, TypeScript, TSX, JSON, HTML, XML, CSS, SQL, YAML and Markdown. CDS files, unknown formats and files over 150,000 characters use plain text.
+- Use the arrow keys to navigate, F2 or Enter on macOS to rename, Ctrl/⌘ + B to toggle the explorer, and Ctrl/⌘ + P to find files. Drag the explorer edge to resize it. Folder expansion and width are remembered in this browser.
+- Empty project folders persist across reloads. The explorer expands dependency folders on demand and keeps their contents read-only.
 - **Stop** or Ctrl+C interrupts a running command. When idle, **Stop server** stops the displayed server or the most recent one if no server is selected. Ctrl+C preserves the normal copy shortcut for selected text and clears a pending terminal draft first.
 
 - **Run Node** executes the selected script in a sandbox and prints output in the terminal. Use Ctrl/⌘ + Enter.
@@ -27,11 +36,17 @@ The project starts with `index.js` and `package.json` in `/home`. Edits autosave
 
 Use `help` for terminal commands and the arrow keys for history. The worker loads npm and npx in the background. Run `npm --version` before going offline to confirm the CLI is ready.
 
+### On phones
+
+At 760 CSS pixels wide or less, tap the filename to open code or the port in the terminal bar to return to the live preview. The explorer slides over the workspace and closes when you pick a file. Swipe left on a file or folder to reveal **Rename** and **Delete**. Swipe right or tap the row to dismiss. Drag the terminal header up or down to switch between the minimized bar, partial drawer and full terminal. The terminal label and the minimize and restore buttons work without dragging.
+
+The play button runs the root project's `npm start` script when defined, changing the terminal directory to `/home` if needed. Otherwise it runs the selected JavaScript file or bundles JSX. Use **•••** for file actions, examples and the full terminal.
+
 ### After a reload
 
 The explorer restores regular project files from IndexedDB for the same browser profile and editor origin, including the port. The last selected file is remembered per tab. Tabs have separate running processes and share saved files. Reload to pick up another tab's changes. If two tabs edit the same file, the last save wins.
 
-Installed packages, global tools, empty directories, symlinks, file permissions and the `.git`, `.npm` and `.cache` folders are temporary. Run `npm install` to restore dependencies from the saved manifest and lockfile, or rerun an example. The CAP example reinstalls the CLI and keeps your edited bookshop. Clearing site data removes the saved project.
+Installed packages, global tools, symlinks, file permissions and the `.git`, `.npm` and `.cache` folders are temporary. Run `npm install` to restore dependencies from the saved manifest and lockfile, or rerun an example. The CAP example reinstalls the CLI and keeps your edited bookshop. Clearing site data removes the saved project.
 
 ## HTTP previews
 

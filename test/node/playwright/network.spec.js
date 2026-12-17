@@ -1,4 +1,4 @@
-import { expect, run as command, test } from './registry.js'
+import { expect, run as command, editorTest as test } from './registry.js'
 
 const run = async (page, input) => (await command(page, input)).innerText()
 
@@ -110,7 +110,7 @@ test('the isolated HTTP preview executes the server’s own JavaScript', async (
     }).listen(3003)
   `)).toContain('listening on 3003')
   const link = page.locator('#origins a')
-  const origin = await link.textContent()
+  const origin = new URL(await link.getAttribute('href')).origin
   expect(origin).toMatch(/^http:\/\/3003\.playground\.localhost:/)
   const frame = page.frameLocator('iframe[title="Preview"]')
   await expect(frame.locator('body')).toHaveText('inline external ' + origin)
@@ -179,6 +179,7 @@ test('two editors reserve independent origins for the same virtual port', async 
   `)
   await other.goto('/')
   await expect(other.locator('#status')).toHaveAttribute('data-state', 'ready')
+  await command(other, 'code .')
   await listen(page, 'first')
   await listen(other, 'second')
   const first = page.locator('#origins a')

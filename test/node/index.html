@@ -2,8 +2,12 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#1a1a1d">
+  <link rel="manifest" href="/playground/manifest.webmanifest">
+  <link rel="icon" href="/playground/node.svg">
+  <link rel="apple-touch-icon" href="/playground/node-192.png">
   <title>Node Playground</title>
   <script src="/preview-host.js"></script>
   <script>
@@ -34,80 +38,121 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">
-      <span class="brand-icon" aria-hidden="true">&gt;_</span>
-      <div><h1>Node Playground</h1><p id="save-status" aria-live="polite">Opening project…</p></div>
-    </div>
-    <div class="header-actions">
-      <span id="status" role="status"><i></i><span>Starting</span></span>
-      <button id="run" class="primary" type="button" disabled><span aria-hidden="true">▶</span> Run Node</button>
-      <button id="bundle" type="button" disabled>Bundle &amp; preview</button>
-    </div>
+    <button popovertarget="examples">Examples ⌄</button>
+    <h1>playground</h1>
+    <button class="phone" id="current-file" title="Show code"><span id="current-type"></span><span id="current-name">playground</span></button>
+    <button class="phone" id="run-app" aria-label="Run app" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5 13 8 4 13.5Z"/></svg></button>
+    <span id="save-status" aria-live="polite">Opening project…</span>
+    <span id="status" role="status"><i></i><span>Starting</span></span>
   </header>
-  <div class="example-bar">
+  <div id="examples" popover>
     <label for="example">Example</label>
     <select id="example"></select>
-    <button id="run-example" type="button" disabled>Run example<span aria-hidden="true"> ↗</span></button>
     <p id="example-description"></p>
+    <button id="run-example" class="primary" disabled>Run example</button>
   </div>
-  <main>
-    <nav aria-label="File explorer">
-      <h2>Explorer <button id="new-file" disabled>New file</button></h2>
-      <div id="files">
-        <div class="project-label"><span aria-hidden="true">⌄</span> playground</div>
-        <div id="project-files"></div>
-        <details id="dependencies" hidden>
-          <summary>node_modules</summary>
-          <div id="packages"></div>
-        </details>
+  <button class="phone" id="shade" hidden aria-label="Dismiss explorer"></button>
+  <main hidden>
+    <div id="empty" hidden><button data-command="code .">Open project</button><button id="restore">Show terminal</button></div>
+    <nav aria-label="File explorer" hidden>
+      <div class="panel-heading">
+        <button id="collapse" aria-label="Toggle explorer" aria-expanded="true" title="Toggle explorer"><svg viewBox="0 0 16 16"><rect x="1" y="2" width="14" height="12" rx="2"/><path d="M6 2v12"/></svg></button>
+        <span id="root">playground</span>
+        <button id="collapse-all" aria-label="Collapse all folders" title="Collapse all folders">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 2h9v9"/><rect x="2" y="5" width="9" height="9" rx="1"/><path d="M4 9.5h5"/></svg>
+        </button>
+        <button id="new-file" aria-label="New file" title="New file" disabled>+</button>
+        <button class="phone" id="close-drawer" aria-label="Close explorer">×</button>
       </div>
+      <div id="files"><div id="project-files"></div></div>
+      <p id="file-error" role="alert"></p>
+      <div id="resize" role="separator" aria-label="Explorer width" aria-orientation="vertical" tabindex="0"></div>
     </nav>
-    <section class="editor-panel" aria-label="Editor">
+    <section class="editor-panel" aria-label="Editor" hidden>
       <div class="panel-heading editor-heading">
         <div class="editor-tab"><span id="file-type" aria-hidden="true">JS</span><h2 id="filename">index.js</h2></div>
         <div class="file-actions">
           <span id="editor-mode"></span>
-          <button id="rename-file" disabled>Rename</button>
-          <button id="delete-file" disabled>Delete</button>
+          <button id="run" aria-label="Run Node" title="Run Node" disabled>▷</button>
+          <button popovertarget="actions" aria-label="File actions">•••</button>
+          <div id="actions" popover>
+            <button class="phone" id="menu-files">Open explorer</button>
+            <button class="phone" id="menu-run">Run selected file</button>
+            <button id="bundle" disabled>Bundle &amp; preview</button>
+            <button id="find-file">Find file…</button>
+            <button id="rename-file" disabled>Rename</button>
+            <button id="delete-file" disabled>Delete</button>
+            <button class="phone" id="menu-examples">Examples</button>
+            <button class="phone" id="menu-terminal">Show full terminal</button>
+          </div>
+          <button id="close-editor" aria-label="Close editor">×</button>
         </div>
       </div>
+      <div class="phone" id="breadcrumb"></div>
       <div class="editor-body">
         <div id="line-numbers" aria-hidden="true"></div>
-        <textarea readonly aria-label="Source code" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off"></textarea>
+        <div class="source">
+          <div class="syntax" aria-hidden="true"><pre></pre></div>
+          <textarea readonly aria-label="Source code" spellcheck="false" autocorrect="off" autocapitalize="off" autocomplete="off" wrap="off"></textarea>
+        </div>
       </div>
     </section>
-    <section class="preview-panel" aria-label="Preview">
+    <section class="preview-panel" aria-label="Preview" hidden>
       <div class="panel-heading preview-heading">
-        <h2><span aria-hidden="true">◈</span> Preview</h2>
+        <h2>Preview</h2>
+        <div id="origins" aria-label="Server origins" aria-live="polite"></div>
         <button id="sign-out" type="button" hidden>Sign out</button>
-        <button id="server-home" type="button" hidden>Server home</button>
+        <button id="server-home" type="button" hidden aria-label="Server home" title="Server home">↻</button>
         <span id="build-stats" aria-live="polite"></span>
+        <button id="close-preview" aria-label="Close preview">×</button>
       </div>
-      <div id="origins" aria-label="Server origins" aria-live="polite"></div>
       <div class="preview-body">
         <iframe title="Preview" sandbox="allow-scripts" hidden></iframe>
-        <div id="preview-empty">
-          <span class="preview-icon" aria-hidden="true">▶</span>
-          <h3>No preview yet</h3>
-          <p>Bundle a browser entry or start an HTTP server. Node logs appear in the terminal.</p>
-        </div>
       </div>
     </section>
   </main>
   <footer>
-    <div class="panel-heading terminal-heading"><h2><span aria-hidden="true">&gt;_</span> Terminal</h2><div><button id="stop" type="button" title="Stop (Ctrl+C)" hidden>Stop</button><button id="clear" type="button">Clear</button></div></div>
+    <div class="panel-heading terminal-heading">
+      <div class="phone" id="grip" aria-hidden="true"></div>
+      <button id="toggle"><span aria-hidden="true">❯_</span> Terminal</button>
+      <button id="reopen" hidden>Preview</button>
+      <button id="stop" type="button" title="Stop (Ctrl+C)" hidden>Stop</button>
+      <button id="clear" title="Clear output" aria-label="Clear"><span>Clear</span><svg class="phone" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h12M2 8h6M2 13h5m3-5 5 5m0-5-5 5"/></svg></button>
+      <button id="minimize" aria-label="Minimize console" title="Minimize">−</button>
+      <button id="restore-terminal" aria-label="Restore terminal" title="Restore terminal" hidden>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 10 5-5 5 5"/></svg>
+      </button>
+    </div>
     <div class="terminal-body">
+      <div id="welcome">
+        <h2><img src="/playground/node.svg" alt="" width="34" height="34">Node Playground</h2>
+        <div><button data-command="code .">code .</button> Open the editor
+          <div class="hint"><button data-command="code src">code src</button> Open a folder</div>
+          <div class="hint"><button data-command="npm start">npm start</button> Start the app</div>
+          <button data-command="help">help</button> List commands
+        </div>
+      </div>
       <div role="log" tabindex="0" aria-label="Command output"></div>
-      <form><span id="prompt" aria-hidden="true">~/ $</span><input aria-label="Terminal" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Enter a command or type help" disabled></form>
+      <form><span id="prompt" aria-hidden="true">~/ $</span><input aria-label="Terminal" autocorrect="off" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" disabled><button type="submit" class="phone" aria-label="Submit command"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M14 3v7H2m4-4-4 4 4 4"/></svg></button></form>
     </div>
   </footer>
-  <dialog id="file-dialog" aria-labelledby="file-title">
-    <form>
-      <h2 id="file-title"></h2>
-      <label>File name<input required autocomplete="off" spellcheck="false" placeholder="src/app.js"></label>
+  <div id="tree-menu" popover>
+    <button data-action="file">New file</button>
+    <button data-action="folder">New folder</button>
+    <button data-action="rename">Rename</button>
+    <button data-action="copy">Copy path</button>
+    <button data-action="terminal">Open in terminal</button>
+    <button data-action="delete">Delete</button>
+  </div>
+  <dialog id="finder" aria-label="Quick open">
+    <input aria-label="Find file" placeholder="Find file by name or path…" autocomplete="off" spellcheck="false">
+    <div id="matches"></div>
+  </dialog>
+  <dialog id="file-dialog" aria-label="Confirm deletion">
+    <form method="dialog">
+      <h2>Confirm deletion</h2>
       <p id="file-hint"></p>
-      <p role="alert"></p>
-      <div><button type="button">Cancel</button><button class="primary" type="submit"></button></div>
+      <div><button value="cancel" autofocus>Cancel</button><button class="primary danger" value="delete">Delete</button></div>
     </form>
   </dialog>
   <dialog id="basic-auth" aria-labelledby="auth-title">

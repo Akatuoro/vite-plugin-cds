@@ -19,12 +19,14 @@ export async function openProject(initial, status) {
   const files = new Map(keys.result.map((key, index) => [key, values.result[index]]))
   let revision = 0
   const unsaved = new Map()
+  status.hidden = true
   status.textContent = 'Saved in this browser'
 
   function save(changes) {
     if (!changes.length) return
     for (const [name, content] of changes) unsaved.set(name, content)
     const id = ++revision
+    status.hidden = false
     status.textContent = 'Saving…'
     try {
       const transaction = db.transaction('files', 'readwrite')
@@ -36,6 +38,7 @@ export async function openProject(initial, status) {
       transaction.oncomplete = () => {
         if (revision !== id) return
         unsaved.clear()
+        status.hidden = true
         status.textContent = 'Saved in this browser'
       }
       transaction.onabort = () => { if (revision === id) failed() }

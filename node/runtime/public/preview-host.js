@@ -4,7 +4,9 @@ globalThis.previewHosts = (() => {
   const label = /^\d{1,5}(?:-[0-9a-f]{32})?$/
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
   const [first, ...rest] = location.hostname.split('.')
-  const preview = !local && rest.length > 0 && label.test(first)
+  // An IPv4 editor address also starts with a numeric label.
+  const ipv4 = /^\d+\.\d+\.\d+\.\d+$/.test(location.hostname)
+  const preview = !local && !ipv4 && rest.length > 0 && label.test(first)
   const base = local ? 'playground.localhost' : preview ? rest.join('.') : location.hostname
   const editor = new URL('/', location.href)
   editor.hostname = base

@@ -1,4 +1,4 @@
-import { expect, run, test } from './registry.js'
+import { expect, run, editorTest as test } from './registry.js'
 import npm from 'npm/package.json' with { type: 'json' }
 
 test('run npm, edit the entry point and rebuild the preview in the browser', async ({ page }) => {
@@ -6,6 +6,7 @@ test('run npm, edit the entry point and rebuild the preview in the browser', asy
   await expect(page.getByRole('log')).toContainText('Hello from Node!')
   const preview = page.frameLocator('iframe').locator('body')
   await page.getByLabel('Source code').fill("document.body.textContent = 'Answer ' + (6 * 7)")
+  await page.getByRole('button', { name: 'File actions' }).click()
   await page.getByRole('button', { name: 'Bundle & preview' }).click()
   await expect(preview).toHaveText('Answer 42')
   await page.getByRole('button', { name: 'bundle.js' }).click()
@@ -34,6 +35,7 @@ test('warm npm without blocking the terminal, then reuse it offline', async ({ p
   await page.route(bundle, async route => { await gate.promise; await route.continue() })
   const download = page.waitForRequest(bundle)
   await page.reload()
+  await run(page, 'code .')
   try {
     await download
     await expect(await run(page, 'pwd')).toHaveText('/home')
@@ -75,7 +77,8 @@ test('install direct and transitive dependencies and run them in the preview', a
   expect(installed.integrity).toMatch(/^sha512-/)
   expect(installed.resolved).toContain('https://registry.npmjs.org/is-number/-/')
   expect(manifest.dependencies['is-number']).toBe('^' + installed.version)
-  await page.getByText('node_modules/is-number', { exact: true }).click()
+  await page.locator('summary[data-path="node_modules"]').click()
+  await page.locator('summary[data-path="node_modules/is-number"]').click()
   const pkg = JSON.parse(await read('node_modules/is-number/package.json'))
   expect(pkg).toMatchObject({ name: 'is-number', version: installed.version })
   await read('index.js')
@@ -99,8 +102,9 @@ test('install direct and transitive dependencies and run them in the preview', a
 
   // Reload preserves the manifest and lock, but installed packages are transient.
   await page.reload()
+  await run(page, 'code .')
   await expect(page.locator('#status')).toHaveAttribute('data-state', 'ready')
-  await expect(page.locator('#dependencies')).toBeHidden()
+  await expect(page.locator('summary[data-path="node_modules"]')).toBeHidden()
   expect(JSON.parse(await read('package-lock.json')).packages).toEqual(packages)
   // Start with an empty manifest so npm can hoist is-number to the project root.
   await run(page, 'rm package-lock.json && echo "{}" > package.json')
@@ -208,6 +212,7 @@ test('tree-shake lodash-es and rebuild offline', async ({ page }) => {
 })
 
 test('install React and run an editable JSX counter', async ({ page }) => {
+  await page.locator('[popovertarget=examples]').click()
   await page.getByLabel('Example', { exact: true }).selectOption('react')
   await page.getByRole('button', { name: 'Run example' }).click()
   await expect(page.getByRole('log')).toContainText('Built bundle.js', { timeout: 30000 })
@@ -321,7 +326,8 @@ test('offer three examples and run the D3 chart', async ({ page }) => {
   const preview = page.frameLocator('iframe[title="Preview"]')
 
   await expect(picker.locator('option')).toHaveText(['D3 chart', 'React counter', 'CAP bookshop'])
-  await expect(page.locator('#project-files button')).toHaveCount(2)
+  await expect(page.locator('#project-files button')).toHaveCount(3)
+  await page.locator('[popovertarget=examples]').click()
   await picker.selectOption('chart')
   await runExample.click()
   await preview.getByRole('button', { name: 'Fri, 95 visits' }).press('Enter')
@@ -439,8 +445,9 @@ test('initialize a project and recover from command and registry errors', async 
 
 test('generate the full CAP sample and restart it offline without losing edits', async ({ page }) => {
   test.setTimeout(90000)
+  await page.locator('[popovertarget=examples]').click()
   await page.getByLabel('Example', { exact: true }).selectOption('cap')
-  const start = page.getByRole('button', { name: 'Run example' })
+  const start = page.locator('#run-example')
   await start.click()
   await expect(start).toBeEnabled({ timeout: 60000 })
   const log = page.getByRole('log')
@@ -451,6 +458,7 @@ test('generate the full CAP sample and restart it offline without losing edits',
   const updated = await editor.inputValue() + '\n// edited'
   await editor.fill(updated)
   await page.context().setOffline(true)
+  await page.locator('[popovertarget=examples]').click()
   await start.click()
   await expect(start).toBeEnabled({ timeout: 30000 })
   await expect(log.locator('div').last()).toContainText('HTTP preview is available')

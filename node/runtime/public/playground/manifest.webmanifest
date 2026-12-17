@@ -1,0 +1,14 @@
+{
+  "name": "Node Playground",
+  "short_name": "Playground",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["window-controls-overlay"],
+  "theme_color": "#1a1a1d",
+  "background_color": "#111113",
+  "icons": [
+    { "src": "/playground/node-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/playground/node-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

@@ -59,7 +59,7 @@ async function useRegistry(route) {
 export async function run(page, command) {
   const status = page.locator('#status')
   await expect(status).toHaveAttribute('data-state', 'ready')
-  const terminal = page.getByLabel('Terminal')
+  const terminal = page.getByLabel('Terminal', { exact: true })
   await terminal.fill(command)
   await terminal.press('Enter')
   await expect(status).toHaveAttribute('data-state', 'ready', { timeout: 30000 })
@@ -79,5 +79,12 @@ export const test = base.extend({
     if (mode === 'record') await mkdir(directory, { recursive: true })
     if (mode !== 'live') await context.route(registry, useRegistry)
     await use(context)
+  },
+})
+
+export const editorTest = test.extend({
+  page: async ({ page }, use) => {
+    await run(page, 'code .')
+    await use(page)
   },
 })

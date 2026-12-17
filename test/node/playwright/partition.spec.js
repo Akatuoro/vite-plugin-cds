@@ -1,4 +1,4 @@
-import { expect, run, test } from './registry.js'
+import { expect, run, editorTest as test } from './registry.js'
 
 test('standalone previews preserve nested paths and queries', async ({ page }) => {
   await page.getByLabel('Source code').fill("require('http').createServer((req,res)=>res.end('server '+req.url)).listen(4361)")
