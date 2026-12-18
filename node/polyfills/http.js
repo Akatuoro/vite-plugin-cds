@@ -27,6 +27,11 @@ export class ServerResponse extends EventEmitter {
     return this;
   }
 
+  append(field, value) {
+    const previous = this.get(field);
+    return this.set(field, previous === undefined ? value : [].concat(previous, value));
+  }
+
   json(data) {
     if (!this.headers['content-type']) {
       this.headers['content-type'] = 'application/json';

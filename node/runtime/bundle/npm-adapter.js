@@ -44,11 +44,14 @@ async function extract(spec, dest, { resolved, integrity }) {
   }
 
   const tar = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))
+  // npm strips the first path component. @types archives use the library name.
+  let prefix
   for (const { header, data } of await unpackTar(tar)) {
     signal?.throwIfAborted()
     if (header.type === 'directory') continue
     const [root, ...parts] = header.name.split('/')
-    if (root !== 'package' || !parts.length || parts.some(p => !p || p === '.' || p === '..') ||
+    prefix ??= root
+    if (!root || root === '.' || root === '..' || root !== prefix || !parts.length || parts.some(p => !p || p === '.' || p === '..') ||
         header.type !== 'file' || header.name.includes('\\')) {
       throw Error('Unsupported archive entry ' + header.name)
     }

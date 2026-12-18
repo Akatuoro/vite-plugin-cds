@@ -17,7 +17,7 @@ export async function openProject(initial, status) {
     store.transaction.onabort = () => reject(store.transaction.error)
   })
   const files = new Map(keys.result.map((key, index) => [key, values.result[index]]))
-  let revision = 0
+  let revision = 0, resetting = false
   const unsaved = new Map()
   status.hidden = true
   status.textContent = 'Saved in this browser'
@@ -25,6 +25,7 @@ export async function openProject(initial, status) {
   function save(changes) {
     if (!changes.length) return
     for (const [name, content] of changes) unsaved.set(name, content)
+    if (resetting) return
     const id = ++revision
     status.hidden = false
     status.textContent = 'Saving…'
@@ -50,5 +51,24 @@ export async function openProject(initial, status) {
     status.textContent = 'Save failed · Keep this tab open'
   }
 
-  return { files, save }
+  async function reset() {
+    // Queue behind earlier saves and block late writes from running processes until reload.
+    resetting = true
+    try {
+      await new Promise((resolve, reject) => {
+        const transaction = db.transaction('files', 'readwrite')
+        const store = transaction.objectStore('files')
+        transaction.oncomplete = resolve
+        transaction.onabort = () => reject(transaction.error)
+        store.clear()
+        for (const [name, content] of initial) store.put(content, name)
+      })
+    } catch (error) {
+      resetting = false
+      save([...unsaved])
+      throw error
+    }
+  }
+
+  return { files, save, reset }
 }

@@ -34,7 +34,7 @@ const stop = document.querySelector('#stop')
 const saveStatus = document.querySelector('#save-status')
 let save = () => {}
 let bins = []
-let dirty = new Map([
+const starterFiles = new Map([
   ['index.js', "console.log('Hello from Node!')\n"],
   ['src/server.js', starter],
   ['package.json', JSON.stringify({
@@ -42,6 +42,7 @@ let dirty = new Map([
     scripts: { start: 'node src/server.js', build: 'rolldown index.js -o dist/bundle.js' },
   }, null, 2)],
 ])
+let dirty = new Map(starterFiles)
 const history = []
 let historyIndex = 0
 let draft = ''
@@ -373,18 +374,50 @@ runExampleButton.addEventListener('click', runExample)
 for (const { id, label } of examples) picker.append(new Option(label, id))
 picker.addEventListener('change', selectExample)
 selectExample()
+
+const resetButton = document.querySelector('#reset-playground')
+const resetDialog = document.querySelector('#reset-dialog')
+let resetProject
+resetButton.onclick = () => {
+  resetDialog.querySelector('[role=alert]').textContent = ''
+  resetDialog.showModal()
+}
+resetDialog.oncancel = event => {
+  if (resetButton.disabled) event.preventDefault()
+}
+resetDialog.querySelector('form').onsubmit = async event => {
+  if (event.submitter?.value !== 'reset') return
+  event.preventDefault()
+  const buttons = resetDialog.querySelectorAll('button')
+  resetButton.disabled = true
+  for (const button of buttons) button.disabled = true
+  try {
+    await resetProject?.()
+    try { sessionStorage.removeItem('active-file') } catch {}
+    try { localStorage.removeItem('explorer-folders') } catch {}
+    // Reload also tears down the workers, previews and terminal history.
+    location.reload()
+  } catch {
+    resetDialog.querySelector('[role=alert]').textContent = 'Could not reset the saved project. Please try again.'
+    resetButton.disabled = false
+    for (const button of buttons) button.disabled = false
+  }
+}
 start()
 
 async function start() {
   setBusy(true, 'Starting')
   try {
-    const project = await openProject(dirty, saveStatus)
+    const project = await openProject(starterFiles, saveStatus)
     dirty = project.files
     files = Object.fromEntries(dirty)
     save = project.save
+    resetProject = project.reset
   } catch {
+    resetDialog.querySelector('#reset-description').textContent = 'Storage is unavailable. Reloading will discard changes, installed packages and terminal history in this tab. Saved files cannot be cleared.'
     saveStatus.textContent = 'Storage unavailable · Changes last until reload'
   }
+  resetButton.disabled = false
   try { active = sessionStorage.getItem('active-file') } catch {}
   busy = false
   await run('')

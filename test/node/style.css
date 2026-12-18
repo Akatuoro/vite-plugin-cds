@@ -87,6 +87,8 @@ h1 { font-weight: 500; font-size: 13px }
 }
 #actions { top: 80px; right: 12px; top: anchor(bottom, 80px); right: anchor(right, 12px) }
 #actions button { width: 100%; text-align: left }
+#actions hr { border: 0; border-top: 1px solid #404047; margin: 5px 0 }
+#reset-playground, #reset-dialog [role=alert] { color: #ffa9a3 }
 #actions button:not(.phone) { display: block }
 #save-status { position: absolute; top: 44px; right: 12px; z-index: 2; background: var(--panel); color: var(--muted); padding: 4px 8px; font-size: 11px }
 #examples { left: 12px; top: 44px; padding: 16px; width: min(320px,95vw) }
@@ -261,9 +263,9 @@ dialog div { display: flex; justify-content: flex-end; gap: 12px }
 dialog button[type=button] { border: 0; background: transparent }
 
 #file-dialog { width: 380px; overflow-wrap: anywhere }
-#file-dialog [role=alert]:empty { display: none }
-#file-dialog .danger { background: #ffa9a3 }
-#file-dialog .danger:hover { background: #ffc0bc }
+dialog [role=alert]:empty { display: none }
+dialog .danger { background: #ffa9a3 }
+dialog .danger:hover { background: #ffc0bc }
 
 .phone { display: none }
 @media (max-width: 760px) {

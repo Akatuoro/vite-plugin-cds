@@ -1,3 +1,4 @@
+import { bundleReactPreview } from './react-preview.js'
 import { changeFile, projectFiles, restoreFiles } from './project.js'
 import { beginCommand, interrupt, signal } from './interrupt.js'
 import { trusted, loadFiles, loadQuery } from 'virtual:packages'
@@ -49,6 +50,12 @@ function memoryPlugin() {
     resolveId,
     load(id) {
       const code = fs.readFileSync(id, 'utf8')
+      if (id.endsWith('.css')) {
+        return {
+          moduleType: 'js', moduleSideEffects: true,
+          code: `const style = document.createElement('style'); style.textContent = ${JSON.stringify(code)}; document.head.append(style)`,
+        }
+      }
       // Only a package-wide opt-out lets us discard arbitrary modules.
       return sideEffects(path.dirname(id)) === false ? { code, moduleSideEffects: false } : code
     },
@@ -143,7 +150,12 @@ function commands(env, depth = 0) {
       const entry = path.resolve(cwd, input)
       return execute({ cwd, entry, args: argv, environment: env })
     }
-    return execute({ entry: executable, cwd, args, environment: env, restartKey: JSON.stringify([executable, cwd, args]) }, loadQuery)
+    const payload = { entry: executable, cwd, args, environment: env, restartKey: JSON.stringify([executable, cwd, args]) }
+    if (!args.length && executable.endsWith('/node_modules/vite/bin/vite.js')) {
+      const reactPreview = await bundleReactPreview(fs, cwd, bundle)
+      if (reactPreview) return execute({ ...payload, reactPreview })
+    }
+    return execute(payload, loadQuery)
   }
 }
 

@@ -18,6 +18,7 @@ Open [http://localhost:8080](http://localhost:8080). The container listens on `P
 The playground opens in the terminal. New projects include `index.js`, `src/server.js` and `package.json` in `/home`. Edits autosave in this browser and reach the virtual filesystem before the next command.
 
 - Run `code .` or `code src` to open a folder above the terminal. The explorer button collapses the file tree. Use the editor’s **•••** menu for file actions and bundling.
+- Choose **••• → Reset playground…** to restore the starter files and return to the terminal. On desktop, run `code .` first to show the menu. Reset replaces the files shared by tabs in this browser and stops processes in the current tab. Other tabs keep their in-memory copies until reloaded.
 - Run `npm start` in a new project to preview the sample server. Close the preview and click the port in the terminal header to reopen it without restarting the server.
 - Swipe left on a file or folder to reveal **Rename** and **Delete**. Swipe right or tap the row to dismiss. Drag the terminal header to resize it. Click **−** to minimize it. Click **Terminal** to maximize or restore it, or use the up arrow on the minimized bar.
 - Install the app from a supporting browser for a standalone window. Where available, enable the window controls overlay to put the playground header in the title bar.
@@ -33,6 +34,16 @@ The playground opens in the terminal. New projects include `index.js`, `src/serv
 - **Bundle & preview** bundles the selected file with Rolldown and opens it in a browser frame. Use Ctrl/⌘ + Shift + Enter. JSX defaults to bundling with either shortcut.
 - **Run example** adds the selected example to the current project. D3 and React install dependencies in `/home` and use separate entry files. Existing entries are reused so you can edit and rerun them. After installation, use Bundle & preview to rebuild offline.
 - **CAP bookshop** installs the global CDS toolkit, creates `/home/bookshop`, then runs `cds init --add nodejs,sample && cds serve` inside it. Subsequent runs reuse the generated project. Edit the service and run `cds serve` to restart it.
+
+To add a React catalog, run these commands in the playground terminal from `/home/bookshop` with CAP running on port 4004.
+
+```sh
+cds add react --into catalog
+npm install
+npm run dev -w catalog
+```
+
+The playground recognizes the generated Vite template and uses Rolldown to serve the React app on virtual port 5173. It forwards `/odata` to CAP. Rerun `npm run dev -w catalog` after edits. This preview skips Vite plugins, hot reload and deployment builds.
 
 Use `help` for terminal commands and the arrow keys for history. The worker loads npm and npx in the background. Run `npm --version` before going offline to confirm the CLI is ready.
 

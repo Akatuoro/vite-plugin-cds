@@ -147,7 +147,7 @@ class MiniExpress {
       return response;
     };
 
-    const next = async (err) => {
+    const dispatch = async (err) => {
       const layer = layers[idx++];
       if (!layer) return finalize(err);
 
@@ -175,10 +175,15 @@ class MiniExpress {
       return next();
     };
 
+    // Middleware can scope next() with AsyncLocalStorage. Keep that scope
+    // alive when a downstream handler starts work without returning its promise.
+    const next = async (err) => {
+      await dispatch(err);
+      if (!response.finished && !out) {
+        await new Promise(resolve => response.once('finish', resolve));
+      }
+    };
     await next();
-    if (!response.finished && !out) {
-      await new Promise((resolve) => response.once('finish', resolve));
-    }
     if (request.method === 'HEAD') {
       response.body = undefined;
       response._chunks = [];

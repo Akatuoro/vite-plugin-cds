@@ -101,3 +101,56 @@ test('phone switches between code and live preview without resetting the frame',
   await expect(body).toHaveText('Still running')
   await page.click('#stop')
 })
+
+test('reset playground restores the starter project and clears the running session', async ({ page }) => {
+  const button = name => page.getByRole('button', { name, exact: true })
+  const dialog = page.getByRole('dialog', { name: 'Reset playground?' })
+  async function openReset() {
+    await button('File actions').click()
+    await button('Reset playground…').click()
+    await expect(dialog.getByText('Cancel')).toBeFocused()
+  }
+  await run(page, 'code .')
+  await page.getByLabel('Source code').fill('console.log("modified")')
+  await run(page, 'echo extra > extra.txt')
+  await openReset()
+  await dialog.getByText('Cancel').click()
+  await expect(await run(page, 'node index.js')).toHaveText('modified')
+  await run(page, 'npm start')
+  await expect(page.locator('#stop')).toBeVisible()
+  await openReset()
+  await Promise.all([
+    page.waitForEvent('load'),
+    dialog.getByRole('button', { name: 'Reset playground' }).click(),
+  ])
+  await expect(page.locator('#status')).toHaveAttribute('data-state', 'ready')
+  await expect(page.locator('#welcome')).toBeVisible()
+  await expect(page.locator('main')).toBeHidden()
+  await expect(page.locator('#stop')).toBeHidden()
+  await expect(page.getByRole('log')).toBeEmpty()
+  const terminal = page.getByLabel('Terminal', { exact: true })
+  await terminal.press('ArrowUp')
+  await expect(terminal).toHaveValue('')
+  await expect(await run(page, 'node index.js')).toHaveText('Hello from Node!')
+  await run(page, 'code .')
+  await expect(page.locator('#project-files button')).toHaveCount(3)
+  await expect(page.locator('[data-path="extra.txt"]')).toHaveCount(0)
+  await run(page, 'npm start')
+  await expect(page.frameLocator('iframe[title=Preview]').locator('body')).toHaveText('Hello, world!')
+})
+
+test('mobile reset works from the terminal without persistent storage', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.addInitScript(() => Object.defineProperty(window, 'indexedDB', { value: undefined }))
+  await page.reload()
+  await run(page, 'echo changed > index.js')
+  await page.getByRole('button', { name: 'File actions' }).click()
+  await page.getByText('Reset playground…').click()
+  const dialog = page.getByRole('dialog', { name: 'Reset playground?' })
+  await expect(dialog).toContainText('Saved files cannot be cleared')
+  await Promise.all([
+    page.waitForEvent('load'),
+    dialog.getByRole('button', { name: 'Reset playground' }).click(),
+  ])
+  await expect(await run(page, 'node index.js')).toHaveText('Hello from Node!')
+})

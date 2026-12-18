@@ -1,3 +1,4 @@
+import { serveReactPreview } from './react-preview.js'
 import { scriptURL } from './scripts.js'
 import { connectFilesystem } from './remote-fs.js'
 import { builtins as core, createProcess, mountReadOnly, mountSystem, timer } from './common.js'
@@ -119,7 +120,10 @@ self.onmessage = async ({ data }) => {
       }
     }
     self.require = createRequire(entry)
-    await run(entry)
+    if (data.reactPreview) {
+      await serveReactPreview(express, network, data.reactPreview)
+      write('CAP React preview via Rolldown. Rerun the dev script after edits.\n')
+    } else await run(entry)
     // A listener can be pending even when the entry point returned undefined.
     do {
       await idle()
