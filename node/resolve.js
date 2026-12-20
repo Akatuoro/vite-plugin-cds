@@ -51,6 +51,18 @@ export function resolveId(id, importer, { kind, platform = 'browser', paths, fal
   if (path.isAbsolute(id)) return resolveFile(id)
   if (id.startsWith('.')) return resolveFile(path.resolve(path.dirname(importer), id))
 
+  const mode = kind === 'require-call' ? 'require' : 'import'
+  if (id.startsWith('#')) {
+    for (let dir = path.dirname(importer); dir !== '/'; dir = path.dirname(dir)) {
+      const file = path.join(dir, 'package.json')
+      if (!fs.existsSync(file)) continue
+      const { imports } = JSON.parse(fs.readFileSync(file, 'utf8'))
+      const target = exportTarget(imports?.[id], [platform, 'production', mode, 'default'])
+      if (target?.startsWith('./') && path.resolve(dir, target).startsWith(dir + '/')) return resolveFile(path.join(dir, target))
+      break
+    }
+    throw Error('Package import not defined: ' + id)
+  }
   const parts = id.split('/')
   const name = parts.splice(0, id.startsWith('@') ? 2 : 1).join('/')
   const subpath = parts.length ? './' + parts.join('/') : '.'
@@ -64,7 +76,6 @@ export function resolveId(id, importer, { kind, platform = 'browser', paths, fal
       const map = pkg.exports
       const hasSubpaths = typeof map === 'object' && Object.keys(map).some(key => key.startsWith('.'))
       const target = hasSubpaths ? map[subpath] : subpath === '.' ? map : undefined
-      const mode = kind === 'require-call' ? 'require' : 'import'
       const entry = exportTarget(target, [platform, 'production', mode, 'default'])
       if (!entry?.startsWith('./') || !path.resolve(dir, entry).startsWith(dir + '/')) {
         throw Error(`Package ${name} does not export ${subpath}`)

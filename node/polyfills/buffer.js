@@ -1,5 +1,4 @@
-const textEncoder = new TextEncoder();
-const textDecoder = new TextDecoder('utf-8');
+let textEncoder, textDecoder;
 
 function hexToBytes(hex) {
   const normalized = hex.trim();
@@ -18,7 +17,7 @@ function bytesToHex(bytes) {
 }
 
 export class Buffer extends Uint8Array {
-  static from(value, encoding) {
+  static from(value, encoding, length) {
     if (typeof value === 'string') {
       if (encoding === 'base64' || encoding === 'base64url') {
         const binary = atob(value.replace(/-/g, '+').replace(/_/g, '/'));
@@ -27,7 +26,7 @@ export class Buffer extends Uint8Array {
       if (encoding === 'hex') {
         return new Buffer(hexToBytes(value));
       }
-      return new Buffer(textEncoder.encode(value));
+      return new Buffer((textEncoder ??= new TextEncoder()).encode(value));
     }
 
     if (Array.isArray(value)) {
@@ -35,7 +34,7 @@ export class Buffer extends Uint8Array {
     }
 
     if (value instanceof ArrayBuffer) {
-      return new Buffer(new Uint8Array(value));
+      return new Buffer(value, encoding, length);
     }
 
     if (ArrayBuffer.isView(value)) {
@@ -67,6 +66,34 @@ export class Buffer extends Uint8Array {
     return buf;
   }
 
+  static allocUnsafe(size) { return new Buffer(size); }
+
+  readUInt16BE(offset = 0) {
+    return new DataView(this.buffer, this.byteOffset, this.length).getUint16(offset);
+  }
+
+  readUInt32BE(offset = 0) {
+    return new DataView(this.buffer, this.byteOffset, this.length).getUint32(offset);
+  }
+
+  writeUInt16BE(value, offset = 0) { return this.writeUIntBE(value, offset, 2); }
+
+  writeUIntBE(value, offset, size) {
+    if (!Number.isInteger(size) || size < 1 || size > 6 || !Number.isInteger(offset) ||
+        offset < 0 || offset + size > this.length || value < 0 || value >= 256 ** size) {
+      throw new RangeError('Invalid unsigned integer or offset');
+    }
+    for (let i = size - 1; i >= 0; i--) {
+      this[offset + i] = value;
+      value = Math.floor(value / 256);
+    }
+    return offset + size;
+  }
+
+  write(text, offset = 0) {
+    return (textEncoder ??= new TextEncoder()).encodeInto(text, this.subarray(offset)).written;
+  }
+
   static byteLength(value, encoding) {
     return typeof value === 'string' ? Buffer.from(value, encoding).length : value.byteLength;
   }
@@ -85,10 +112,15 @@ export class Buffer extends Uint8Array {
       return btoa(binary);
     }
     if (encoding === 'utf-8' || encoding === 'utf8') {
-      return textDecoder.decode(this);
+      return (textDecoder ??= new TextDecoder()).decode(this);
     }
     throw new TypeError(`Encoding ${encoding} not supported by mock Buffer`);
   }
+}
+
+// Node exposes the static helpers to libraries that copy them by enumeration.
+for (const name of Object.getOwnPropertyNames(Buffer)) {
+  if (typeof Buffer[name] === 'function') Object.defineProperty(Buffer, name, { enumerable: true });
 }
 
 // Ensure global Buffer is defined when this module is loaded.

@@ -65,3 +65,51 @@ test('read-only trees can be copied without modifying the source', () => {
   assert.throws(() => fs.unlinkSync('/opt/pkg/index.js'), { code: 'EROFS' })
   assert.throws(() => fs.mkdirSync('/opt/new'), { code: 'EROFS' })
 })
+
+test('exclusive file creation and vectored writes preserve existing content', async () => {
+  const fs = new InMemoryFS()
+  const fd = fs.openSync('archive', 'wx')
+  const buffers = [Buffer.from('abc'), Buffer.from('def')]
+  let synchronous = true
+  const completed = new Promise((resolve, reject) => {
+    fs.writev(fd, buffers, null, (err, count, written) => {
+      if (err) return reject(err)
+      resolve({ count, written, synchronous })
+    })
+  })
+  synchronous = false
+  assert.deepEqual(await completed, { count: 6, written: buffers, synchronous: false })
+  fs.futimesSync(fd, 0, 100)
+  fs.closeSync(fd)
+  assert.equal(fs.statSync('archive').mtimeMs, 100000)
+  assert.throws(() => fs.openSync('archive', 'wx'), { code: 'EEXIST' })
+  assert.equal(fs.readFileSync('archive', 'utf8'), 'abcdef')
+})
+
+test('a read-only file remains protected inside a writable shared directory', () => {
+  const shared = new InMemoryFS()
+  shared.writeFileSync('/usr/local/bin/tool', 'builtin', { mode: 0o555 })
+  shared.mount('/usr/local/bin/tool')
+  const fs = new InMemoryFS()
+  fs.mount('/usr', shared)
+  fs.writeFileSync('/usr/local/bin/other', 'installed')
+  assert.throws(() => fs.unlinkSync('/usr/local/bin/tool'), { code: 'EROFS' })
+  assert.throws(() => fs.renameSync('/usr/local/bin/other', '/usr/local/bin/tool'), { code: 'EROFS' })
+  assert.throws(() => fs.rmSync('/usr/local', { recursive: true }), { code: 'EBUSY' })
+  assert.equal(fs.readFileSync('/usr/local/bin/tool'), 'builtin')
+  assert.equal(fs.readFileSync('/usr/local/bin/other'), 'installed')
+})
+
+test('append descriptors write at the current end even with an explicit position', () => {
+  const fs = new InMemoryFS()
+  const a = fs.openSync('debug.log', 'a')
+  fs.writeSync(a, 'first')
+  const b = fs.openSync('debug.log', 'a')
+  fs.writeSync(b, Buffer.from(' second'), 0, 7, 0)
+  fs.writeSync(a, ' third')
+  fs.closeSync(a)
+  fs.closeSync(b)
+  assert.equal(fs.readFileSync('debug.log', 'utf8'), 'first second third')
+  const stat = fs.statSync('debug.log')
+  assert.equal(stat.mtime.getTime(), stat.mtimeMs)
+})

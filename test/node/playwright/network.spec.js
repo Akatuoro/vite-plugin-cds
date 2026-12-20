@@ -81,7 +81,7 @@ test('one process can release an ephemeral port and keep another server alive', 
   expect(await client('3001/stop')).toBe('still here')
   expect(await client(3001)).toBe('ECONNREFUSED')
   expect(await run(page, 'ports')).not.toContain('index.js')
-  expect(await node(page, "fetch('https://example.org').catch(e => console.log(e.message))")).toContain('loopback')
+  expect(await node(page, "fetch('https://example.org').catch(e => console.log(e.message))")).toContain('Fetch origin not allowed: https://example.org')
 })
 
 test('a running server can compile a new module on its first request', async ({ page }) => {
@@ -259,7 +259,7 @@ test('mounts keep scratch files private and share project writes', async ({ page
     console.log(fs.readFileSync('../tmp/data'), fs.readFileSync('shared'))
     for (const change of [
       () => fs.renameSync('shared', '/tmp/shared'),
-      () => fs.writeFileSync('/bin/node', 'changed'),
+      () => fs.writeFileSync('/usr/local/bin/node', 'changed'),
       () => fs.rmSync('/home', { recursive: true })
     ]) try { change() } catch (e) { console.log(e.code) }
   `)).toBe('local local\nEXDEV\nEROFS\nEBUSY')
@@ -267,4 +267,235 @@ test('mounts keep scratch files private and share project writes', async ({ page
     const fs = require('fs')
     console.log(fs.existsSync('/tmp/data'), fs.existsSync('link'), fs.readFileSync('shared'))
   `)).toBe('false false local')
+})
+
+test('installed ws handles upgrades, masking, fragments and ping across Node processes', async ({ page }) => {
+  await run(page, "echo '{}' > package.json")
+  expect(await run(page, 'npm install ws@8.22.1')).toContain('added')
+  const startup = await node(page, `
+    const { WebSocketServer } = require('ws')
+    const server = new WebSocketServer({ port: 4810, path: '/echo' })
+    server.on('connection', (socket, req) => {
+      console.log('upgrade', req.headers.upgrade, req.socket instanceof require('net').Socket)
+      socket.on('message', (data, binary) => socket.send(data, { binary }))
+    })
+  `)
+  expect(startup).toContain('listening on 4810')
+  await node(page, `
+    const WebSocket = require('ws')
+    const socket = new WebSocket('ws://localhost:4810/echo', 'chat')
+    socket.on('open', () => {
+      console.log('protocol', socket.protocol)
+      socket.ping('test')
+      socket.send('frag', { fin: false })
+      socket.send('ment')
+      socket.send(Buffer.alloc(70000, 42))
+    })
+    socket.on('pong', data => console.log('pong', data.toString()))
+    socket.on('message', (data, binary) => {
+      if (!binary) console.log('text', data.toString())
+      else {
+        console.log('bytes', data.length, data[69999])
+        socket.close(1000, 'done')
+      }
+    })
+    socket.on('close', (code, reason) => console.log('closed', code, reason.toString()))
+  `)
+  const log = page.getByRole('log')
+  for (const value of ['upgrade websocket true', 'protocol chat', 'pong test', 'text fragment', 'bytes 70000 42', 'closed 1000 done']) {
+    await expect(log).toContainText(value)
+  }
+})
+
+test('raw TCP sockets exchange bytes without opening an HTTP preview', async ({ page }) => {
+  const startup = await node(page, `
+    require('net').createServer(socket => {
+      socket.once('data', data => socket.end(data))
+    }).listen(4830)
+  `)
+  expect(startup).toContain('listening on 4830')
+  expect(startup).not.toContain('HTTP preview')
+  await expect(page.locator('#origins a')).toHaveCount(0)
+  await node(page, `
+    const socket = require('node:net').connect(4830)
+    socket.on('data', bytes => console.log('echo', bytes.toString('hex')))
+    socket.write(Buffer.from([0, 42, 255]))
+  `)
+  await expect(page.getByRole('log')).toContainText('echo 002aff')
+})
+
+test('installed Express 5 handles JSON, routes and errors over virtual HTTP', async ({ page }) => {
+  test.setTimeout(90000)
+  await run(page, "echo '{}' > package.json")
+  expect(await run(page, 'npm install express@5.2.1')).toContain('added')
+  const startup = await node(page, `
+    const express = require('./node_modules/express')
+    const app = express()
+    app.use(express.json())
+    app.get('/', (req, res) => res.send('installed Express'))
+    app.post('/item/:id', (req, res) => {
+      res.status(201).json({ id: req.params.id, value: req.body.value, q: req.query.q })
+    })
+    app.use((err, req, res, next) => res.status(err.status || 500).send(err.message))
+    app.listen(4831)
+  `)
+  expect(startup).toContain('listening on 4831')
+  const body = page.frameLocator('iframe[title="Preview"]').locator('body')
+  await expect(body).toHaveText('installed Express')
+  expect(await node(page, `
+    fetch('http://localhost:4831/item/3?q=test', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({value: 42})
+    }).then(async res => console.log(res.status, await res.text()))
+  `)).toContain('201 {"id":"3","value":42,"q":"test"}')
+  expect(await body.evaluate(async () => (await fetch('/item/3', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{'
+  })).status)).toBe(400)
+})
+
+test('HTTP reads and writes stream through Node, fetch and the browser preview', async ({ page }) => {
+  const startup = await node(page, `
+    const http = require('node:http')
+    let waiting
+    http.createServer((req, res) => {
+      if (req.url === '/stream') {
+        res.writeHead(200, { 'content-type': 'text/plain' })
+        res.write('first')
+        waiting = res
+      } else if (req.url === '/release') {
+        waiting.end('last')
+        res.end()
+      } else if (req.url === '/echo') {
+        req.on('data', chunk => res.write(chunk))
+        req.on('end', () => res.end())
+      } else res.end('ready')
+    }).listen(4832)
+  `)
+  expect(startup).toContain('listening on 4832')
+  const body = page.frameLocator('iframe[title="Preview"]').locator('body')
+  await expect(body).toHaveText('ready')
+  const browser = await body.evaluate(async () => {
+    const reader = (await fetch('/stream')).body.getReader()
+    const first = await reader.read()
+    await fetch('/release')
+    const last = await reader.read()
+    return [first.value, last.value].map(chunk => new TextDecoder().decode(chunk))
+  })
+  expect(browser).toEqual(['first', 'last'])
+  await node(page, `
+    const http = require('node:http')
+    const url = new URL('http://localhost:4832/echo')
+    const request = http.request(url, { method: 'POST' }, response => {
+      response.setEncoding('utf8')
+      response.on('data', chunk => {
+        console.log('echo', chunk)
+        if (chunk === 'one') request.end('two')
+      })
+      response.on('end', () => http.get('http://localhost:4832/', res => res.on('data', bytes => console.log('get', bytes.toString()))))
+    })
+    request.write('one')
+  `)
+  const log = page.getByRole('log')
+  await expect(log).toContainText('echo one')
+  await expect(log).toContainText('echo two')
+  await expect(log).toContainText('get ready')
+  await node(page, `
+    ;(async () => {
+      const reader = (await fetch('http://localhost:4832/stream')).body.getReader()
+      const first = await reader.read()
+      await fetch('http://localhost:4832/release')
+      const last = await reader.read()
+      console.log('fetch stream', Buffer.from(first.value).toString(), Buffer.from(last.value).toString())
+    })()
+  `)
+  await expect(log).toContainText('fetch stream first last')
+})
+
+test('HTTP timeouts, cancellation and truncated bodies release the connection', async ({ page }) => {
+  expect(await node(page, `
+    require('http').createServer((req, res) => {
+      if (req.url === '/') return res.end('ready')
+      if (req.url === '/broken') {
+        res.setHeader('content-length', 10)
+        res.end('short')
+      } else res.on('close', () => console.log('disconnected', req.url))
+    }).listen(4833)
+  `)).toContain('listening on 4833')
+  await node(page, `
+    const http = require('http')
+    const req = http.get('http://localhost:4833/timeout')
+    req.setTimeout(60, () => req.destroy(new Error('deadline')))
+    req.on('error', err => console.log('timed out', err.message))
+    const ac = new AbortController()
+    fetch('http://localhost:4833/abort', { signal: ac.signal }).catch(e => console.log('abort', e.name))
+    setTimeout(() => ac.abort(), 60)
+    http.get('http://localhost:4833/broken', res => {
+      res.on('error', err => console.log('truncated', err.code))
+      res.resume()
+    })
+    fetch('http://localhost:4833/broken').then(r => r.text()).catch(() => console.log('fetch rejected body'))
+  `)
+  const log = page.getByRole('log')
+  for (const text of ['timed out deadline', 'abort AbortError', 'truncated ECONNRESET', 'fetch rejected body', 'disconnected /timeout', 'disconnected /abort']) {
+    await expect(log).toContainText(text)
+  }
+})
+
+test('ordinary sandbox fetch uses the playground allowlist and rejects redirects', async ({ page }) => {
+  const origin = 'https://registry.npmjs.org'
+  const requests = []
+  const respond = route => {
+    const req = route.request()
+    requests.push([req.method(), req.postData()])
+    const headers = { 'Access-Control-Allow-Origin': '*' }
+    if (req.url().endsWith('redirect')) {
+      return route.fulfill({ status: 302, headers: { ...headers, location: origin + '/bridge-other' } })
+    }
+    return route.fulfill({ status: 201, headers, json: { ok: true } })
+  }
+  await page.route(origin + '/bridge-redirect', respond)
+  await page.route('**/__fetch/registry/bridge-data', respond)
+  const result = await node(page, `
+    const origin = '${origin}'
+    const response = await fetch(origin + '/bridge-data', { method: 'POST', body: 'hello' })
+    console.log(response.status, (await response.json()).ok, response.url)
+    try { await fetch(origin + '/bridge-redirect') } catch (error) { console.log('redirect rejected') }
+    try { await fetch(origin + '.example.org') } catch (error) { console.log(error.message) }
+  `)
+  expect(result).toContain('201 true ' + origin + '/bridge-data')
+  expect(result).toContain('redirect rejected')
+  expect(result).toContain('Fetch origin not allowed: https://registry.npmjs.org.example.org')
+  expect(requests).toEqual([['POST', 'hello'], ['GET', null]])
+})
+
+test('Node HTTP clients share the fetch origin policy and stream binary responses', async ({ page }) => {
+  const url = 'https://registry.npmjs.org/bridge-bytes'
+  await page.route('**/__fetch/registry/bridge-bytes', route => route.fulfill({
+    status: 201, headers: { 'Access-Control-Allow-Origin': '*' },
+    body: route.request().postDataBuffer(),
+  }))
+  const result = await node(page, `
+    import https from 'node:https'
+    import http from 'node:http'
+    const req = https.request('${url}', { method: 'POST' }, res => {
+      const chunks = []
+      res.on('data', chunk => chunks.push(chunk))
+      res.on('end', () => console.log(res.statusCode, Buffer.concat(chunks).toString('hex')))
+    })
+    req.write(Buffer.from([0, 255]))
+    req.end(Buffer.from([128]))
+    http.get('http://registry.npmjs.org/bridge-bytes').on('error', e => console.log(e.message))
+  `)
+  expect(result).toContain('201 00ff80')
+  expect(result).toContain('Fetch origin not allowed: http://registry.npmjs.org')
+})
+
+test('the playground relay requires same-origin mode and the configured method', async ({ page }) => {
+  const statuses = await page.evaluate(async () => {
+    const path = '/__fetch/registry/bridge-test'
+    return [
+      (await fetch(path, { method: 'POST' })).status,
+      (await fetch(path, { mode: 'same-origin' })).status,
+    ]
+  })
+  expect(statuses).toEqual([403, 405])
 })

@@ -6,14 +6,21 @@ const READY = 0, REVISION = 1, LENGTH = 2, TYPE = 3
 const headerBytes = 4 * Int32Array.BYTES_PER_ELEMENT
 const JSON_DATA = 1, TEXT = 2, BINARY = 3, ERROR = 4
 
-export function serveFilesystem(bundles, changed) {
+export function serveFilesystem(mounts, changed) {
   const clients = new Map()
-  fs.onChange = revision => {
-    for (const { state } of clients.values()) Atomics.store(state, REVISION, revision)
-    changed()
+  fs.onChange = (revision, file, target, event) => {
+    for (const { state, port, isolated, subscribed } of clients.values()) {
+      if (isolated) port.postMessage({ revision })
+      else Atomics.store(state, REVISION, revision)
+      if (subscribed) {
+        port.postMessage({ file, event })
+        if (target) port.postMessage({ file: target, event })
+      }
+    }
+    changed(file, target)
   }
   const encoder = new TextEncoder()
-  return (pid, port) => {
+  return (pid, port, isolated = false) => {
     if (!port) {
       clients.get(pid)?.port.close()
       clients.delete(pid)
@@ -23,12 +30,22 @@ export function serveFilesystem(bundles, changed) {
     const state = new Int32Array(buffer, 0, 4)
     const bytes = new Uint8Array(buffer, headerBytes)
     state[REVISION] = fs.revision
-    clients.set(pid, { port, state })
+    const client = { port, state, isolated }
+    clients.set(pid, client)
     // A null request fetches the next chunk without repeating the operation.
     let remaining
     port.onmessage = ({ data }) => {
+      if (!isolated && typeof data?.subscribe === 'boolean') {
+        client.subscribed = data.subscribe
+        return
+      }
       try {
         if (data !== null) {
+          if (isolated) {
+            const [root, name, args] = data
+            if (root !== '/home' || !(cacheable.has(name) || name === 'accessSync' || name === 'readdirSync') ||
+                !Array.isArray(args) || !/^\/home(?:\/|$)/.test(args[0])) throw Error('Expected a project read')
+          }
           const value = fs.invoke(...data)
           if (ArrayBuffer.isView(value)) {
             state[TYPE] = BINARY
@@ -45,17 +62,22 @@ export function serveFilesystem(bundles, changed) {
         remaining = encoder.encode(JSON.stringify({ message: error.message, ...error }))
         state[LENGTH] = remaining.length
       }
-      bytes.set(remaining.subarray(0, bytes.length))
+      const part = remaining.subarray(0, bytes.length)
       remaining = remaining.length > bytes.length ? remaining.subarray(bytes.length) : undefined
+      if (isolated) {
+        const chunk = part.slice()
+        return port.postMessage({ type: state[TYPE], length: state[LENGTH], chunk }, [chunk.buffer])
+      }
+      bytes.set(part)
       Atomics.store(state, READY, 1)
       Atomics.notify(state, READY)
     }
-    port.postMessage({ buffer, bundles })
+    port.postMessage(isolated ? { size: buffer.byteLength, revision: fs.revision } : { buffer, mounts })
   }
 }
 
 export async function connectFilesystem(port) {
-  const { buffer, bundles } = await new Promise((resolve, reject) => {
+  const { buffer, mounts } = await new Promise((resolve, reject) => {
     port.onmessage = e => resolve(e.data)
     port.onmessageerror = () => reject(Error('This browser cannot share memory with the Node sandbox. Try Chromium.'))
   })
@@ -115,5 +137,5 @@ export async function connectFilesystem(port) {
     return value instanceof Uint8Array ? value.slice() : value
   }
 
-  return { remote, bundles }
+  return { remote, mounts }
 }

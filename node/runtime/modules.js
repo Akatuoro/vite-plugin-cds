@@ -40,7 +40,7 @@ function commonJS(source) {
   return source
 }
 
-export function moduleLoader(builtins, resolution, inline) {
+export function moduleLoader(builtins, resolution, inline, adapter) {
   function moduleURL(source, file) {
     return scriptURL(script(source + '\n//# sourceURL=' + encodeURI(file), inline))
   }
@@ -60,6 +60,8 @@ export function moduleLoader(builtins, resolution, inline) {
       const file = resolve(id)
       const builtin = file.replace(/^node:/, '')
       if (Object.hasOwn(builtins, builtin)) return builtins[builtin]
+      const provided = adapter?.(file)
+      if (provided) return provided
       if (cache[file]) return cache[file].exports
       const mod = cache[file] = { filename: file, id: file, exports: {}, parent: isMain ? null : cache[parent] ?? { filename: parent }, require: createRequire(file) }
       if (isMain) mainModule = mod
@@ -119,7 +121,7 @@ export function moduleLoader(builtins, resolution, inline) {
     if (urls.has(id)) return external
     if (graph.has(id)) return id
     const file = id.startsWith('file:') ? decodeURIComponent(new URL(id).pathname) : id
-    const builtin = file.startsWith('node:')
+    const builtin = file.startsWith('node:') || adapter?.(file)
     let source = builtin ? '' : fs.readFileSync(file, 'utf8').replace(/^#![^\n]*/, '')
     if (builtin || !isModule(file, source)) {
       const value = createRequire(file)(file)
@@ -185,6 +187,8 @@ export function moduleLoader(builtins, resolution, inline) {
 
   async function load(parent, specifier) {
     const id = resolve(specifier, parent)
+    const provided = adapter?.(id)
+    if (provided) return provided
     // Serialize graph publication, never evaluation. Top-level await can
     // recursively request another compilation while this module evaluates.
     const linked = compiling.then(() => link(id))
@@ -217,8 +221,12 @@ export function moduleLoader(builtins, resolution, inline) {
     createRequire,
     async run(entry) {
       if (isModule(entry, fs.readFileSync(entry, 'utf8'))) await load(entry, entry)
-      else createRequire(entry)(entry, true)
+      else {
+        const main = createRequire(entry)(entry, true)
+        if (main instanceof Promise) await main
+      }
     },
+    get active() { return pending.size > 0 },
     async idle() {
       do {
         await Promise.allSettled(pending)

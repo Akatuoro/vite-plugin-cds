@@ -4,16 +4,15 @@ import { Buffer } from './buffer.js';
 
 const crypto = globalThis.crypto;
 
-function getRandomBytes() {
-  if (crypto?.getRandomValues) {
-    return crypto.getRandomValues(new Uint8Array(16));
-  }
+export function randomFillSync(value, offset = 0, size = value.byteLength - offset) {
+  if (offset < 0 || size < 0 || offset + size > value.byteLength) throw new RangeError('Outside buffer');
+  const bytes = new Uint8Array(value.buffer, value.byteOffset + offset, size);
+  for (let i = 0; i < size; i += 65536) crypto.getRandomValues(bytes.subarray(i, i + 65536));
+  return value;
+}
 
-  const bytes = new Uint8Array(16);
-  for (let i = 0; i < bytes.length; i++) {
-    bytes[i] = Math.floor(Math.random() * 256);
-  }
-  return bytes;
+export function randomBytes(size) {
+  return randomFillSync(Buffer.alloc(size));
 }
 
 export function randomUUID() {
@@ -21,7 +20,7 @@ export function randomUUID() {
     return crypto.randomUUID();
   }
 
-  const bytes = getRandomBytes();
+  const bytes = randomBytes(16);
   bytes[6] = (bytes[6] & 0x0f) | 0x40; // Set version to 4
   bytes[8] = (bytes[8] & 0x3f) | 0x80; // Set variant to RFC 4122
 
@@ -52,4 +51,12 @@ export function getHashes() {
   return Object.keys(algorithms);
 }
 
-export default { getHashes, randomUUID, createHash };
+export function hash(algorithm, data, encoding = 'hex') {
+  return createHash(algorithm).update(data).digest(encoding);
+}
+
+export function getRandomValues(value) {
+  return crypto.getRandomValues(value);
+}
+
+export default { hash, getRandomValues, getHashes, randomUUID, randomBytes, randomFillSync, createHash };

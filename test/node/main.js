@@ -5,6 +5,7 @@ import { openProject } from './storage.js'
 import { httpFrame } from './http-frame.js'
 import starter from './examples/server.js?raw'
 import { examples } from './examples.js'
+import { fetchOrigins } from './fetch-origins.js'
 import { createRuntime } from '../../node/runtime/index.js'
 
 const input = document.querySelector('footer input')
@@ -23,7 +24,9 @@ const server = httpFrame(preview)
 const serverHome = document.querySelector('#server-home')
 const bundleButton = document.querySelector('#bundle')
 const execute = createRuntime({
-  print, env: { CDS_FEATURES_LIVE_RELOAD: 'false' },
+  commandTimeout: 120000,
+  fetchOrigins,
+  print,
   preview: server.controls, onFiles: syncFiles,
 })
 
@@ -155,10 +158,31 @@ function listFiles(folder = root) {
   selectFile(fileList.includes(active) ? active : fileList.find(name => !dependency(name)) ?? (dependency(root) ? fileList[0] : undefined))
 }
 
+let watchTimer
+async function syncEdits() {
+  if (!execute.watching() || !dirty.size) return
+  if (busy) {
+    watchTimer = setTimeout(syncEdits, 150)
+    return
+  }
+  const sources = Object.fromEntries(dirty)
+  const result = await execute.sync(sources)
+  if (result.failed) return print(result.text, 'error')
+  for (const [name, content] of Object.entries(sources)) {
+    if (dirty.get(name) !== content) continue
+    files[name] = content
+    dirty.delete(name)
+  }
+}
+
 editor.addEventListener('input', () => {
   dirty.set(active, editor.value)
   if (active === 'package.json') updateActions()
   save([[active, editor.value]])
+  if (execute.watching()) {
+    clearTimeout(watchTimer)
+    watchTimer = setTimeout(syncEdits, 300)
+  }
   paintEditor()
 })
 editor.addEventListener('scroll', syncScroll)

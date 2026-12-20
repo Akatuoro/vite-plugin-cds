@@ -1,4 +1,8 @@
-import { EventEmitter } from 'events';
+import fs from '../polyfills/fs/index.js';
+import path from '../polyfills/path.js';
+import { Buffer } from '../polyfills/buffer.js';
+import { buffer } from '../polyfills/stream/consumers.js';
+import { EventEmitter } from '../polyfills/events.js';
 import { createVirtualServer, IncomingMessage, ServerResponse } from '../polyfills/http.js';
 
 function normalizePath(pathname = '/') {
@@ -41,6 +45,46 @@ function mountMatcher(pattern) {
   return path => regex.exec(path)?.[0];
 }
 
+class ExpressResponse extends ServerResponse {
+  status(code) {
+    this.statusCode = code;
+    return this;
+  }
+
+  set(field, value) {
+    if (typeof field === 'string') return this.setHeader(field, value);
+    for (const [key, item] of Object.entries(field ?? {})) this.setHeader(key, item);
+    return this;
+  }
+
+  append(field, value) {
+    const previous = this.get(field);
+    return this.set(field, previous === undefined ? value : [].concat(previous, value));
+  }
+
+  json(data) {
+    if (!this.get('content-type')) this.set('Content-Type', 'application/json');
+    return this.end(JSON.stringify(data));
+  }
+
+  send(data) {
+    if (data === undefined) return this.end('');
+    if (data === null) return this.end('null');
+    if (typeof data === 'object' && !(data instanceof ArrayBuffer) && !ArrayBuffer.isView(data)) return this.json(data);
+    if (!this.getHeader('content-type')) {
+      this.set('Content-Type', typeof data === 'string' ? 'text/html; charset=utf-8' : 'application/octet-stream');
+    }
+    return this.end(data);
+  }
+
+  get(name) { return this.getHeader(name); }
+  redirect(status, location) {
+    if (location === undefined) [status, location] = [302, status];
+    return this.status(status).set('Location', location).end();
+  }
+  sendStatus(code) { return this.status(code).end(); }
+}
+
 class MiniExpress {
   constructor(basePath = '/') {
     this.basePath = normalizePath(basePath);
@@ -55,10 +99,6 @@ class MiniExpress {
     const fns = hasPath ? handlers : [pathOrHandler, ...handlers];
     for (const handle of fns.flat(Infinity)) this.stack.push({ type: 'middleware', mounts, handle });
     return this;
-  }
-
-  _wrap(handler) {
-    return handler;
   }
 
   _mount(handler, base) {
@@ -89,8 +129,7 @@ class MiniExpress {
   }
 
   _addRoute(method, path, handlers) {
-    const wrapped = handlers.map(h => this._wrap(h));
-    this.stack.push({ type: 'route', method, path: normalizePath(path), handle: wrapped[0], handlers: wrapped });
+    this.stack.push({ type: 'route', method, path: normalizePath(path), handle: handlers[0], handlers });
   }
 
   get(path, ...handlers) { this._addRoute('GET', path, handlers); return this; }
@@ -102,8 +141,8 @@ class MiniExpress {
   head(path, ...handlers) { this._addRoute('HEAD', path, handlers); return this; }
   all(path, ...handlers) { this._addRoute('ALL', path, handlers); return this; }
 
-  async handle(request = {}, res = new ServerResponse(), out) {
-    const response = res || new ServerResponse();
+  async handle(request = {}, response = new ExpressResponse(), out) {
+    if (Object.getPrototypeOf(response) === ServerResponse.prototype) Object.setPrototypeOf(response, express.response);
     request.method = (request.method || 'GET').toUpperCase();
     request.url ??= request.path || '/';
     const url = new URL(request.url, 'http://localhost');
@@ -136,7 +175,6 @@ class MiniExpress {
           error: {
             message: err.message,
             code: err.code,
-            '@Common.numericSeverity': err.numericSeverity,
           },
         };
         response.json(body);
@@ -223,7 +261,12 @@ class MiniExpress {
       const response = await this.handle({ url, method, headers, body });
       return { status: response.statusCode, headers: response.headers, body: response.body };
     };
-    const virtualServer = createVirtualServer(request);
+    const virtualServer = createVirtualServer(async (req, res) => {
+      // The lightweight middleware API exposes a buffered body.
+      const body = await buffer(req);
+      if (body.length) req.body = body;
+      await this.handle(req, res);
+    });
     if (virtualServer) return virtualServer.listen(port, ...args);
 
     const cb = args.at(-1);
@@ -241,49 +284,36 @@ class MiniExpress {
   }
 }
 
-MiniExpress.application = {};
-
 function express() {
   return new MiniExpress();
 }
 
 express.application = {};
 express.request = IncomingMessage.prototype;
-express.response = ServerResponse.prototype;
-express.text = (options = {}) => {
-  const encoding = options.encoding || 'utf-8';
-
-  return (req, _res, next) => {
-    if (typeof req.body === 'string') return next();
-
-    if (req.body === undefined || req.body === null) {
-      req.body = '';
-      return next();
-    }
-
-    if (req.body instanceof Buffer) {
-      req.body = req.body.toString(encoding);
-      return next();
-    }
-
-    if (ArrayBuffer.isView(req.body)) {
-      req.body = Buffer.from(req.body.buffer, req.body.byteOffset, req.body.byteLength).toString(encoding);
-      return next();
-    }
-
-    if (req.body instanceof ArrayBuffer) {
-      req.body = Buffer.from(req.body).toString(encoding);
-      return next();
-    }
-
-    req.body = String(req.body);
-    return next();
+express.response = ExpressResponse.prototype;
+express.static = root => {
+  const directory = path.resolve(root);
+  const types = { '.css': 'text/css', '.html': 'text/html', '.ico': 'image/x-icon', '.js': 'text/javascript',
+    '.mjs': 'text/javascript', '.json': 'application/json', '.xml': 'application/xml', '.properties': 'text/plain', '.svg': 'image/svg+xml' };
+  return (req, res, next) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+    const file = fs.statSync(directory, { throwIfNoEntry: false })?.isFile()
+      ? directory : path.resolve(directory, '.' + decodeURIComponent(req.path));
+    if (file !== directory && !file.startsWith(directory + '/')) return next();
+    if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return next();
+    res.set('Content-Type', types[path.extname(file)] || 'application/octet-stream');
+    return res.send(fs.readFileSync(file));
   };
 };
 
-express.Router = function Router() {
-  return new MiniExpress();
+express.text = ({ encoding = 'utf-8' } = {}) => (req, _res, next) => {
+  const { body } = req;
+  req.body = ArrayBuffer.isView(body) || body instanceof ArrayBuffer
+    ? Buffer.from(body).toString(encoding) : String(body ?? '');
+  return next();
 };
+
+express.Router = express;
 
 export default express;
 export { express };

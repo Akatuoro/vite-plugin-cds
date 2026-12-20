@@ -30,7 +30,7 @@ test('run npm, edit the entry point and rebuild the preview in the browser', asy
 })
 
 test('warm npm without blocking the terminal, then reuse it offline', async ({ page }) => {
-  const bundle = /\/npm(?:-[\w-]+)?\.js(?:\?|$)/
+  const bundle = /package-files(?:-[\w-]+\.js)?(?:\?|$)/
   const gate = Promise.withResolvers()
   await page.route(bundle, async route => { await gate.promise; await route.continue() })
   const download = page.waitForRequest(bundle)
@@ -60,9 +60,10 @@ test('warm npm without blocking the terminal, then reuse it offline', async ({ p
 })
 
 test('install direct and transitive dependencies and run them in the preview', async ({ page }) => {
+  // Pacote retries a corrupted download once. Reject both attempts.
   await page.route('https://registry.npmjs.org/is-number/-/*.tgz', route => route.fulfill({
     headers: { 'Access-Control-Allow-Origin': '*' }, body: 'corrupted tarball',
-  }), { times: 1 })
+  }), { times: 2 })
   await expect(await run(page, 'npm i is-number')).toContainText('EINTEGRITY')
   await expect(page.getByText('package-lock.json', { exact: true })).toBeHidden()
   await expect(await run(page, 'npm i is-number')).toContainText('added 1 package')
@@ -141,7 +142,7 @@ test('run global and project package binaries in the browser', async ({ page }) 
   await editor.fill(JSON.stringify(manifest))
 
   await expect(await run(page, 'npx --version')).toHaveText(npm.version)
-  await expect(await run(page, 'echo "$PATH"')).toHaveText('/usr/local/bin:/bin')
+  await expect(await run(page, 'echo "$PATH"')).toHaveText('/usr/local/bin:/bin:/opt/bin')
   await expect(await run(page, 'npm install -g semver@7.7.2')).toContainText('added 1 package')
   await expect(await run(page, 'npm ls -g --depth=0')).toContainText('semver@7.7.2')
   await expect(file('package-lock.json')).toHaveCount(0)
@@ -518,4 +519,21 @@ test('project code runs in an opaque worker without editor storage or direct HTT
     try { xhr.send() } catch (error) { console.log(error.name) }
   `)
   await expect(await run(page, 'node index.js')).toHaveText('null SecurityError NetworkError')
+})
+
+test('npm and npx load their shipped sources and bundled dependencies unchanged', async ({ page }) => {
+  const { readFileSync } = await import('node:fs')
+  const { createHash } = await import('node:crypto')
+  const root = new URL('.', import.meta.resolve('npm/package.json'))
+  const files = ['bin/npm-cli.js', 'bin/npx-cli.js', 'lib/npm.js', 'lib/utils/display.js',
+    'node_modules/pacote/lib/index.js', 'node_modules/make-fetch-happen/lib/index.js']
+  const digest = createHash('sha256')
+  for (const file of files) digest.update(readFileSync(new URL(file, root)))
+  await page.getByLabel('Source code').fill(`
+    const fs = require('node:fs')
+    const digest = require('node:crypto').createHash('sha256')
+    for (const file of ${JSON.stringify(files)}) digest.update(fs.readFileSync('/opt/node_modules/npm/' + file))
+    console.log(digest.digest('hex'))
+  `)
+  await expect(await run(page, 'node index.js')).toHaveText(digest.digest('hex'))
 })

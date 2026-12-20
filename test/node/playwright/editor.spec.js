@@ -78,7 +78,7 @@ test('Ctrl+C interrupts a loop and Stop server releases its port', async ({ page
   await expect(page.locator('#origins a')).toHaveCount(0)
 })
 
-test('Stop cancels an npm download and skips chained commands', async ({ page }) => {
+test('npm runs in the opaque sandbox and Stop cancels its download and command chain', async ({ page }) => {
   const gate = Promise.withResolvers()
   await page.route('https://registry.npmjs.org/stalled', async route => { await gate.promise; await route.abort() })
   const request = page.waitForRequest('https://registry.npmjs.org/stalled')
@@ -87,6 +87,12 @@ test('Stop cancels an npm download and skips chained commands', async ({ page })
   await input.press('Enter')
   await request
   try {
+    const sandbox = page.workers().find(worker => worker.url().startsWith('data:'))
+    expect(await sandbox.evaluate(() => {
+      let storage
+      try { indexedDB.open('project') } catch (error) { storage = error.name }
+      return [self.origin, process.argv[1], storage]
+    })).toEqual(['null', '/opt/bin/npm', 'SecurityError'])
     await page.click('#stop')
     await expect(page.getByRole('log')).toContainText('^C')
     await expect(await run(page, 'ls')).not.toContainText('result.txt')

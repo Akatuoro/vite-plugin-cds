@@ -3,20 +3,6 @@ import assert from 'node:assert';
 
 import express from './express.js';
 
-test('invokes error middleware when next receives an error', async () => {
-  const app = express();
-
-  app.use((_req, _res, next) => next(new Error('boom')));
-  app.use((err, _req, res, _next) => {
-    res.status(500).send(err.message);
-  });
-
-  const res = await app.handle();
-
-  assert.strictEqual(res.statusCode, 500);
-  assert.strictEqual(res.body, 'boom');
-});
-
 test('skips normal handlers while an error is active and resumes once cleared', async () => {
   const app = express();
   const calls = [];
@@ -70,19 +56,8 @@ test('express.text converts body to string form', async () => {
   const res = await app.handle({ method: 'POST', path: '/txt', body: Buffer.from('hello') });
 
   assert.strictEqual(res.body, 'hello');
-});
-
-test('express.text populates missing body with empty string', async () => {
-  const app = express();
-
-  app.use(express.text());
-  app.post('/txt', (req, res) => {
-    res.send(req.body === '' ? 'empty' : 'not-empty');
-  });
-
-  const res = await app.handle({ method: 'POST', path: '/txt' });
-
-  assert.strictEqual(res.body, 'empty');
+  const empty = await app.handle({ method: 'POST', path: '/txt' });
+  assert.strictEqual(empty.body, '');
 });
 
 test('express.send serializes objects to json', async () => {

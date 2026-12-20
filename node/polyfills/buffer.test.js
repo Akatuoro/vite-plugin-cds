@@ -5,6 +5,8 @@ import Buffer from './buffer.js';
 
 test('Buffer.from creates buffers from strings and hex', () => {
   const utf8 = Buffer.from('hello');
+  assert.ok(Buffer.isBuffer(utf8));
+  assert.ok(!Buffer.isBuffer('ok'));
   assert.strictEqual(utf8.toString(), 'hello');
 
   const hex = Buffer.from('6869', 'hex');
@@ -14,12 +16,6 @@ test('Buffer.from creates buffers from strings and hex', () => {
 test('Buffer.concat joins buffers', () => {
   const combined = Buffer.concat([Buffer.from('hi '), Buffer.from('there')]);
   assert.strictEqual(combined.toString(), 'hi there');
-});
-
-test('Buffer.isBuffer detects mock buffers', () => {
-  const buf = Buffer.from('ok');
-  assert.ok(Buffer.isBuffer(buf));
-  assert.ok(!Buffer.isBuffer('ok'));
 });
 
 test('decodes Base64 credentials and arbitrary bytes', () => {

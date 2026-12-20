@@ -3,6 +3,14 @@ class Path {
   static delimiter = ':'
   static win32 = {
     sep: '\\',
+    parse(file) {
+      const root = file.match(/^(?:[a-z]:[\\/]?|[\\/]{2}[^\\/]+[\\/][^\\/]+[\\/]?|[\\/])/i)?.[0] ?? '';
+      const rest = file.slice(root.length).replace(/[\\/]+$/, '');
+      const index = Math.max(rest.lastIndexOf('/'), rest.lastIndexOf('\\'));
+      const base = rest.slice(index + 1);
+      const ext = Path.extname(base);
+      return { root, dir: root + rest.slice(0, Math.max(0, index)), base, ext, name: base.slice(0, base.length - ext.length) };
+    },
     isAbsolute: file => /^(?:[a-z]:)?[\\/]/i.test(file),
   }
 

@@ -1,4 +1,4 @@
-// The shell serializes commands. npm downloads share the current command's signal.
+// Stop the current shell command and skip the remaining commands in its chain.
 export let signal
 let controller
 

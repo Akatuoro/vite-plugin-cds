@@ -3,6 +3,15 @@ import counter from './examples/index.jsx?raw'
 
 const catalog = 'bookshop/srv/cat-service.cds'
 
+// Saved workspaces retain their lockfile but not installed dependencies.
+function bookshopCommand(files) {
+  if (!Object.hasOwn(files, catalog)) return 'mkdir -p bookshop && cd bookshop && cds init --add nodejs,sample && cds serve'
+  if (Object.hasOwn(files, 'bookshop/package-lock.json') && !Object.keys(files).some(name => name.startsWith('bookshop/node_modules/'))) {
+    return 'cd bookshop && npm install && cds serve'
+  }
+  return 'cd bookshop && cds serve'
+}
+
 export const examples = [
   {
     id: 'chart', label: 'D3 chart', file: 'chart.js', source: chart,
@@ -19,9 +28,7 @@ export const examples = [
     description: 'cds init --add nodejs,sample && cds serve',
     commands: (files, hasCds) => [
       ...hasCds ? [] : ['npm install -g @sap/cds-dk@10.2.1'],
-      Object.hasOwn(files, catalog)
-        ? 'cd bookshop && cds serve'
-        : 'mkdir -p bookshop && cd bookshop && cds init --add nodejs,sample && cds serve',
+      bookshopCommand(files),
     ],
   },
 ]

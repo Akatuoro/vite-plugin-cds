@@ -1,9 +1,9 @@
-import { bundleReactPreview } from './react-preview.js'
 import { changeFile, projectFiles, restoreFiles } from './project.js'
 import { beginCommand, interrupt, signal } from './interrupt.js'
-import { trusted, loadFiles, loadQuery } from 'virtual:packages'
+import { bins, loadFiles } from 'virtual:packages'
 import { serveFilesystem } from './remote-fs.js'
-import { mountReadOnly, mountSystem, request, version } from './common.js'
+import { mountReadOnly } from './mounts.js'
+import { execPath, request, version } from './common.js'
 import { compile } from './compiler.js'
 import { createShell } from './shell.js'
 import { resolveExecutable } from './executable.js'
@@ -12,24 +12,31 @@ import path from '../polyfills/path.js'
 import { resolveId } from '../resolve.js'
 
 const terminalEnv = { HOME: '/home', PATH: '/usr/local/bin:/bin', NODE_ENV: 'development' }
-const bins = Object.keys(trusted)
-if (loadFiles) terminalEnv.PATH += ':/opt/bin'
-const bundles = {}
+if (bins.length) terminalEnv.PATH += ':/opt/bin'
+const mounts = []
+function mount(dir, files) {
+  mountReadOnly(fs, dir, files)
+  mounts.push([dir, files])
+}
+
 fs.mkdirSync('/usr')
 fs.mkdirSync('/home', { recursive: true })
-mountSystem(bins)
+const builtin = '# built into the browser runtime'
+// Protect the interpreter itself while keeping the global bin directory writable.
+fs.writeFileSync(execPath, builtin, { mode: 0o555 })
+fs.mount(execPath)
+mount('/bin', { '/bin/rolldown': builtin })
 
-// Keep the prebuilt packages as immutable Blob handles across workers.
+// Keep the prebuilt packages as immutable sources across workers.
 let installed
 function loadBundles() {
   return installed ??= loadFiles().then(({ default: files }) => {
-    for (const [file, code] of Object.entries(files)) bundles[file] = new Blob([code])
-    mountReadOnly('/opt', bundles)
+    if (Object.keys(files).length) mount('/opt', files)
   })
 }
 
 // Leave startup independent of the network. Commands surface any load errors.
-setTimeout(() => Promise.allSettled([...Object.values(trusted).map(load => load()), loadFiles && loadBundles()]), 0)
+if (loadFiles) setTimeout(() => loadBundles().catch(() => { installed = undefined }), 0)
 
 function memoryPlugin() {
   const effects = new Map()
@@ -76,93 +83,65 @@ async function bundle(entry) {
   return output[0]
 }
 
-async function execute(payload, loadSubprocess) {
+async function buildPreview(args, cwd) {
+  const [input, flag, output = 'bundle.js'] = args
+  if (!input || !(args.length === 1 || (args.length === 3 && ['-o', '--file'].includes(flag)))) {
+    throw Error('Usage: rolldown <entry> [-o <output>]')
+  }
+  const target = path.resolve(cwd, output)
+  const entry = path.resolve(cwd, input)
+  if (entry === target) throw Error('Choose a different output file from the entry')
+  const { code, moduleIds: { length: modules } } = await bundle(entry)
+  signal.throwIfAborted()
+  fs.writeFileSync(target, code)
+  const stats = { bytes: new Blob([code]).size, modules }
+  const text = `Built ${output} · ${stats.bytes} bytes · ${modules} module${modules === 1 ? '' : 's'}\n`
+  return { text, preview: code, stats }
+}
+
+async function execute(payload) {
   if (!payload.control && typeof SharedArrayBuffer === 'undefined') {
     throw Error('Node processes require cross-origin isolation for the shared filesystem')
   }
-  const channel = loadSubprocess && new MessageChannel()
-  if (channel) {
-    let queue = Promise.resolve()
-    channel.port1.onmessage = ({ data: { id, command } }) => {
-      queue = queue.then(loadSubprocess).then(({ query }) => query(command, payload.cwd, payload.environment))
-        .catch(error => ({ text: error.message, failed: true }))
-        .then(result => channel.port1.postMessage({ id, ...result }))
-    }
-  }
-  try {
-    return await request({ execute: payload, subprocess: channel?.port2 }, channel ? [channel.port2] : [])
-  } finally {
-    channel?.port1.close()
-  }
+  return request({ execute: payload })
 }
 
-function commands(env, depth = 0) {
-  return async ([program, ...args], cwd) => {
-    signal.throwIfAborted()
-    if (['ports', 'kill', 'preview'].includes(program)) return execute({ control: program, args })
-    if (program === 'code') {
-      if (args.length > 1) throw Error('Usage: code [folder]')
-      const dir = path.resolve(cwd, args[0] ?? '.')
-      if (dir !== '/home' && !dir.startsWith('/home/')) throw Error('Choose a project folder')
-      if (!fs.statSync(dir).isDirectory()) throw Error('Not a directory: ' + dir)
-      return { editorRoot: dir.slice('/home/'.length) }
-    }
-    if (program === 'help') {
-      return { text: ['pwd  ls  cd  mkdir  cat  echo  rm  code [folder]  node  ports  preview <port>  kill <pid>  rolldown', ...bins.map(file => path.basename(file))].join('  ') + '\n' }
-    }
-    let executable = resolveExecutable(program, cwd, env)
-    if (loadFiles && !trusted[executable] && executable !== '/bin/rolldown') {
-      await loadBundles()
-      executable ??= resolveExecutable(program, cwd, env)
-    }
-    if (!executable) throw Error(program + ': command not found')
-    if (trusted[executable]) {
-      if (depth > 5) throw Error('Package script recursion limit reached')
-      const { run } = await trusted[executable]()
-      let built
-      const runScript = async (command, directory, childEnv) => {
-        const script = await createShell(commands(childEnv, depth + 1), directory || cwd, childEnv).run(command)
-        if (script.preview !== undefined || script.previewURL) built = script
-        return script
-      }
-      const { failed, exitCode, text } = await run(executable, args, cwd, env, runScript)
-      return { ...built, failed, exitCode, text: text + '\n' }
-    }
-    if (executable === '/bin/rolldown') {
-      const [input, flag, output = 'bundle.js'] = args
-      if (!input || !(args.length === 1 || (args.length === 3 && ['-o', '--file'].includes(flag)))) {
-        throw Error('Usage: rolldown <entry> [-o <output>]')
-      }
-      const target = path.resolve(cwd, output)
-      const entry = path.resolve(cwd, input)
-      if (entry === target) throw Error('Choose a different output file from the entry')
-      const { code, moduleIds: { length: modules } } = await bundle(entry)
-      signal.throwIfAborted()
-      fs.writeFileSync(target, code)
-      const stats = { bytes: new Blob([code]).size, modules }
-      const text = `Built ${output} · ${stats.bytes} bytes · ${modules} module${modules === 1 ? '' : 's'}\n`
-      return { text, preview: code, stats }
-    }
-    if (executable === '/bin/node') {
-      const [input, ...argv] = args
-      if (!input) throw Error('Usage: node <file>')
-      if (input === '-v' || input === '--version') return { text: version + '\n' }
-      const entry = path.resolve(cwd, input)
-      return execute({ cwd, entry, args: argv, environment: env })
-    }
-    const payload = { entry: executable, cwd, args, environment: env, restartKey: JSON.stringify([executable, cwd, args]) }
-    if (!args.length && executable.endsWith('/node_modules/vite/bin/vite.js')) {
-      const reactPreview = await bundleReactPreview(fs, cwd, bundle)
-      if (reactPreview) return execute({ ...payload, reactPreview })
-    }
-    return execute(payload, loadQuery)
+async function command([program, ...args], cwd) {
+  const env = terminalEnv
+  signal.throwIfAborted()
+  if (['ports', 'kill', 'preview', 'ps'].includes(program)) return execute({ control: program, args })
+  if (program === 'code') {
+    if (args.length > 1) throw Error('Usage: code [folder]')
+    const dir = path.resolve(cwd, args[0] ?? '.')
+    if (dir !== '/home' && !dir.startsWith('/home/')) throw Error('Choose a project folder')
+    if (!fs.statSync(dir).isDirectory()) throw Error('Not a directory: ' + dir)
+    return { editorRoot: dir.slice('/home/'.length) }
   }
+  if (program === 'help') {
+    return { text: ['pwd  ls  cd  mkdir  cat  echo  rm  code [folder]  node  ps  ports  preview <port>  kill [-9] <pid>  rolldown', ...bins.map(file => path.basename(file))].join('  ') + '\n' }
+  }
+  let executable = resolveExecutable(program, cwd, env)
+  if (loadFiles && executable !== '/bin/rolldown') {
+    await loadBundles()
+    executable ??= resolveExecutable(program, cwd, env)
+  }
+  if (!executable) throw Error(program + ': command not found')
+  if (executable === '/bin/rolldown') return buildPreview(args, cwd)
+  if (executable === execPath) {
+    const [input, ...argv] = args
+    if (!input) throw Error('Usage: node <file>')
+    if (input === '-v' || input === '--version') return { text: version + '\n' }
+    const entry = path.resolve(cwd, input)
+    return execute({ cwd, entry, args: argv, environment: env })
+  }
+  const payload = { entry: executable, cwd, args, environment: env, restartKey: JSON.stringify([executable, cwd, args]) }
+  return execute(payload)
 }
 
-const shell = createShell(commands(terminalEnv), '/home', terminalEnv)
+const shell = createShell(command, '/home', terminalEnv)
 // Commands already return their files. Coalesce writes from background servers.
 let running = false, refresh
-const filesystem = serveFilesystem(bundles, () => {
+const filesystem = serveFilesystem(mounts, () => {
   if (running || refresh) return
   refresh = setTimeout(() => {
     refresh = undefined
@@ -170,11 +149,16 @@ const filesystem = serveFilesystem(bundles, () => {
   }, 100)
 })
 self.onmessage = async ({ data }) => {
+  if (data.mounts) {
+    for (const [dir, files] of data.mounts) mount(dir, files)
+    return
+  }
   if (data.interrupt) return interrupt()
-  if (data.pid) return filesystem(data.pid, data.port)
-  if (data.compile) {
+  if (data.pid) return filesystem(data.pid, data.port, data.isolated)
+  if (data.build || data.compile) {
     try {
-      data.reply.postMessage(await compile(data.compile, data.inline))
+      if (data.compile) data.reply.postMessage(await compile(data.compile, data.inline))
+      else data.reply.postMessage(await buildPreview(data.args, data.cwd))
     } catch (error) {
       data.reply.postMessage({ error: error.message })
     } finally {
@@ -187,14 +171,16 @@ self.onmessage = async ({ data }) => {
   let result
   try {
     Object.assign(terminalEnv, data.env)
-    restoreFiles(fs, data.sources)
+    if (data.sources) restoreFiles(fs, data.sources)
     if (data.change) changeFile(fs, shell.cwd, data.change)
-    result = await shell.run(data.command)
+    if (data.sync) result = {}
+    else result = await shell.run(data.command)
   } catch (error) {
     result = { text: error.message, failed: true }
   }
   running = false
   if (signal.aborted) result = { failed: true, text: '^C' }
+  if (data.sync) return postMessage(result)
   postMessage({ ...result, text: result.text.trimEnd(), cwd: shell.cwd, files: projectFiles(fs),
     bins: fs.existsSync('/usr/local/bin') ? fs.readdirSync('/usr/local/bin') : [] })
 }

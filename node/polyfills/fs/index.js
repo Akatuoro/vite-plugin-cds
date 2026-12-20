@@ -9,6 +9,7 @@ const encode = value => (encoder ??= new TextEncoder()).encode(value);
 const constants = { F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1 };
 
 export function stats(value) {
+  if (value.mtimeMs !== undefined) value.mtime = new Date(value.mtimeMs);
   const type = value.mode & 0o170000;
   value.isFile = () => type === 0o100000;
   value.isDirectory = () => type === 0o040000;
@@ -65,6 +66,7 @@ class Entry {
 
   writeFileSync(content, options) {
     const { node, parent, key } = this;
+    if (node && options?.flag === 'wx') throw error('EEXIST', 'open', node.path);
     if (node?.children) throw error('EISDIR', 'open', node.path);
     if (!node) new Node(parent, key, 0o100000 | ((options?.mode ?? 0o644) & 0o7777), content);
     else {
@@ -75,7 +77,8 @@ class Entry {
 
   appendFileSync(content, options) {
     const existing = this.node?.data;
-    if (existing === undefined) return this.writeFileSync(content, options);
+    if (existing === undefined || this.node.children) return this.writeFileSync(content, options);
+    if (!content.length) return;
     if (typeof existing === 'string' && typeof content === 'string') content = existing + content;
     else {
       const bytes = value => typeof value === 'string' ? encode(value) : new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
@@ -93,7 +96,8 @@ class Entry {
     if (node.children) throw error('EISDIR', 'open', node.path);
     const content = typeof FileReaderSync !== 'undefined' && node.data instanceof Blob ? new FileReaderSync().readAsText(node.data) : node.data;
     const encoding = typeof options === 'string' ? options : options?.encoding;
-    if (!encoding || !ArrayBuffer.isView(content)) return content;
+    if (!ArrayBuffer.isView(content)) return content;
+    if (!encoding) return content.slice();
     const decoder = encoding === 'utf8' || encoding === 'utf-8' ? (utf8 ??= new TextDecoder()) : new TextDecoder(encoding);
     return decoder.decode(content);
   }
@@ -192,13 +196,13 @@ export class InMemoryFS {
     return value;
   }
 
-  // A local read-only mount keeps its nodes here. A remote mount delegates the subtree.
+  // A local mount protects a file or directory. Remote volumes require a directory.
   mount(dir, volume) {
     dir = path.resolve(this.cwd, dir);
     if (dir === '/' || volume === this) throw error('EBUSY', 'mount', dir);
     const { node, mount } = this.#lookup(dir, 'mount');
     if (mount || node?.mounted || node?.link) throw error('EBUSY', 'mount', dir);
-    if (!node.children || node.path !== dir) throw error('ENOTDIR', 'mount', dir);
+    if ((volume && !node.children) || node.path !== dir) throw error('ENOTDIR', 'mount', dir);
     node.mount = { dir, volume };
     for (let current = node; current; current = current.parent) current.mounted = true;
     if (volume) this.#volumes.add(volume);
@@ -220,18 +224,21 @@ export class InMemoryFS {
           result = this[name](...args);
         } catch (err) {
           if (!callback) throw err;
-          return callback(err);
+          return queueMicrotask(() => callback(err));
         }
-        if (callback) callback(null, result);
+        if (callback) queueMicrotask(() => {
+          if (name === 'readSync' || name === 'writeSync' || name === 'writevSync') callback(null, result, args[1]);
+          else callback(null, result);
+        });
       };
     }
     this.realpathSync.native = this.realpathSync;
     this.realpath.native = this.realpath;
   }
 
-  #changed() {
+  #changed(file, target, event) {
     this.#revision++;
-    this.onChange?.(this.revision);
+    this.onChange?.(this.revision, file, target, event);
   }
 
   // Walk once, stopping at a mount so its owner resolves the remaining links.
@@ -307,7 +314,11 @@ export class InMemoryFS {
       // A symlink's first argument is its literal target. Rename takes two resolved entries.
       const params = target ? [target] : index ? [args[0]] : args.slice(1);
       const result = entry[name](...params);
-      if (!reads.has(name)) this.#changed();
+      if (!reads.has(name)) {
+        const to = target ? path.resolve(this.cwd, args[1]) : undefined;
+        const rename = !entry.node || target || ['unlinkSync', 'rmSync', 'rmdirSync'].includes(name);
+        this.#changed(path.resolve(this.cwd, file), to, rename ? 'rename' : 'change');
+      }
       return result;
     } catch (err) {
       if (err.redirect && !root && links < 40) {
@@ -322,8 +333,12 @@ export class InMemoryFS {
   }
 
   openSync(file, flags, mode) {
-    if (flags !== 'r' && flags !== 'w') throw error('EINVAL', 'open', file);
-    if (flags === 'w') this.writeFileSync(file, '', { mode });
+    if (flags === 'w' || flags === 'wx') {
+      this.writeFileSync(file, '', { mode, flag: flags });
+      flags = 'w';
+    } else if (flags === 'a') {
+      this.appendFileSync(file, '', { mode });
+    } else if (flags !== 'r') throw error('EINVAL', 'open', file);
     const name = this.realpathSync(file);
     const fd = this.#nextDescriptor++;
     this.#descriptors.set(fd, { name, flags, position: 0 });
@@ -348,9 +363,14 @@ export class InMemoryFS {
   }
 
   writeSync(fd, data, offset, length, position) {
-    const descriptor = this.#descriptor(fd, 'write', 'w');
+    const descriptor = this.#descriptor(fd, 'write');
+    if (descriptor.flags === 'r') throw error('EBADF', 'write', fd);
     const string = typeof data === 'string';
-    const bytes = string ? encode(data) : data.subarray(offset, offset + length);
+    const bytes = string ? encode(data) : data.subarray(offset ?? 0, (offset ?? 0) + (length ?? data.length));
+    if (descriptor.flags === 'a') {
+      this.appendFileSync(descriptor.name, bytes);
+      return bytes.length;
+    }
     const explicitPosition = string ? offset : position;
     const start = explicitPosition ?? descriptor.position;
     const existing = this.readFileSync(descriptor.name);
@@ -363,9 +383,21 @@ export class InMemoryFS {
     return bytes.length;
   }
 
+  writevSync(fd, buffers, position) {
+    let count = 0;
+    for (const buffer of buffers) {
+      count += this.writeSync(fd, buffer, 0, buffer.length, position == null ? null : position + count);
+    }
+    return count;
+  }
+
   closeSync(fd) {
     this.#descriptor(fd, 'close');
     this.#descriptors.delete(fd);
+  }
+
+  futimesSync(fd, atime, mtime) {
+    this.utimesSync(this.#descriptor(fd, 'futimes').name, atime, mtime);
   }
 
   fsyncSync(fd) {

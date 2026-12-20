@@ -90,3 +90,6 @@ export function deprecate(fn, message) {
     return fn.apply(this, args);
   };
 }
+
+export const types = { isUint8Array: value => value instanceof Uint8Array };
+export const formatWithOptions = (_, ...args) => format(...args);

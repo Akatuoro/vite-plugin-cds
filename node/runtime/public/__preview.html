@@ -11,7 +11,7 @@
     const [channel] = event.ports
     try {
       navigator.serviceWorker.addEventListener('message', ({ data, ports }) => {
-        if (data?.type === 'preview-request') channel.postMessage(data, ports)
+        if (data?.type === 'preview-request' || data?.type === 'preview-hot' || data?.type === 'preview-socket') channel.postMessage(data, ports)
       })
       const sw = navigator.serviceWorker
       if (!sw.controller || navigator.onLine) await sw.register('/preview-sw.js')

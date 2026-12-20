@@ -33,7 +33,6 @@
         "@rolldown/browser": "1.5.0",
         "@sap/cds": ">=9",
         "@sqlite.org/sqlite-wasm": "^3.53.4-build1",
-        "modern-tar": "^0.8.7",
         "npm": "11.9.0",
         "rolldown": ">=1.1.1",
         "vite": ">=8"
@@ -53,6 +52,7 @@
     "dependencies": {
         "@noble/hashes": "2.0.1",
         "es-module-lexer": "2.1.0",
+        "fflate": "0.8.4",
         "http-parser-js": "0.5.10"
     },
     "peerDependenciesMeta": {
@@ -60,9 +60,6 @@
             "optional": true
         },
         "@sqlite.org/sqlite-wasm": {
-            "optional": true
-        },
-        "modern-tar": {
             "optional": true
         },
         "npm": {

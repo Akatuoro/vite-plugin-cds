@@ -1,14 +1,12 @@
+import { prepareMounts } from './mounts.js'
+import { inline } from './launch.js'
+import { viteHost } from './vite-browser/host.js'
 import runtimeSource from 'virtual:node-runtime'
 import sqliteURL from '@sqlite.org/sqlite-wasm/sqlite3.wasm?url'
 import { createPortRegistry } from './ports.js'
 import { previewBridge } from './preview.js'
 import { script } from './scripts.js'
-
-const sandboxFrame = navigator.vendor === 'Apple Computer, Inc.'
-// Chrome can reject blob:null imports from an opaque worker on HTTPS.
-// Use data URLs for both SQLite and project modules without changing the launcher origin.
-const inline = sandboxFrame || location.protocol === 'https:'
-const scheme = inline ? 'data:' : 'blob:'
+import { createProcessTable, supervise } from './supervisor.js'
 
 // The opaque worker cannot fetch assets. Keep the original bytes in this tab
 // so a fresh in-memory database can also be started while offline.
@@ -21,8 +19,16 @@ async function loadSqlite() {
   return { source: script(source, inline), wasmBinary: await response.arrayBuffer() }
 }
 
-export function createRuntime({ print = console.log, preview, env, onFiles } = {}) {
+export function createRuntime({
+  print = console.log, preview, env, onFiles, fetchOrigins = [], mounts = {}, commandTimeout = 15000,
+} = {}) {
+  if (!Number.isInteger(commandTimeout) || commandTimeout < 1 || commandTimeout > 0x7fffffff) {
+    throw RangeError('Expected a positive command timeout in milliseconds')
+  }
+  const directories = prepareMounts(mounts)
+  const registry = createPortRegistry(() => bridge?.sync(), fetchOrigins)
   const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' })
+  if (directories.length) worker.postMessage({ mounts: directories })
   let queue = Promise.resolve()
   let pending
   let failure
@@ -38,7 +44,7 @@ export function createRuntime({ print = console.log, preview, env, onFiles } = {
       return
     }
     try {
-      data.reply.postMessage(await execute(data.execute, data.subprocess))
+      data.reply.postMessage(await execute(data.execute))
     } catch (error) {
       data.reply.postMessage({ text: error.message, failed: true })
     } finally {
@@ -46,32 +52,33 @@ export function createRuntime({ print = console.log, preview, env, onFiles } = {
     }
   }
 
-  const registry = createPortRegistry(() => bridge?.sync())
   const bridge = preview && previewBridge(registry, preview)
-  const processes = new Map()
-  let nextPid = 1
+  const processes = createProcessTable()
 
   async function control(command, args) {
+    if (command === 'ps') return { text: processes.list(args) }
+    if (command === 'kill' && (args.length === 1 || (args.length === 2 && ['-9', '-KILL'].includes(args[0])))) {
+      const pid = Number(args.at(-1))
+      await processes.stop(pid, args.length === 2 ? 'SIGKILL' : 'SIGTERM')
+      return { text: 'Stopped process ' + pid + '\n' }
+    }
     const bindings = registry.bindings()
     if (command === 'ports' && !args.length) {
+      for (const owner of processes.jobs()) {
+        if (!bindings.some(binding => binding.owner === owner)) bindings.push({ owner, port: '-' })
+      }
       return { text: ['PID\tPORT\tENTRY', ...bindings.map(({ owner, port }) =>
         `${owner.pid}\t${port}\t${owner.entry}`)].join('\n') + '\n' }
     }
-    if (command === 'kill' && args.length === 1) {
-      const owner = processes.get(Number(args[0]))
-      if (!owner) throw Error('No such process: ' + args[0])
-      owner.close()
-      return { text: 'Stopped process ' + owner.pid + '\n' }
-    }
     if (bridge && command === 'preview' && args.length === 1) {
-      const binding = bindings.find(({ port }) => port === Number(args[0]))
+      const binding = bindings.find(({ port, tcp }) => !tcp && port === Number(args[0]))
       if (!binding) throw Error('No server on port ' + args[0])
       return { previewURL: await bridge.url(binding), text: 'Previewing port ' + binding.port + '\n' }
     }
-    throw Error('Usage: ports | preview <port> | kill <pid>')
+    throw Error('Usage: ports | preview <port> | kill [-9] <pid>')
   }
 
-  async function execute(payload, subprocess) {
+  async function execute(payload) {
     if (payload.control) return control(payload.control, payload.args)
     // node:sqlite is synchronous and may be required by any executable.
     sqliteAssets ??= loadSqlite().catch(error => {
@@ -82,98 +89,110 @@ export function createRuntime({ print = console.log, preview, env, onFiles } = {
     payload.sqlite = await sqliteAssets
     if (pending.cancelled) throw Error('Interrupted')
     if (payload.restartKey) {
-      for (const owner of processes.values()) {
-        if (owner.restartKey === payload.restartKey) owner.close()
+      for (const owner of processes.jobs()) {
+        if (owner.restartKey === payload.restartKey) await processes.stop(owner.pid)
       }
     }
     return new Promise(resolve => {
-      const frame = document.createElement('iframe')
-      frame.hidden = true
-      // Chrome requires a same-origin bootstrap for shared memory. Only the
-      // trusted launcher runs here. The data: worker has an opaque origin.
-      if (sandboxFrame) frame.sandbox = 'allow-scripts'
-      const channel = new MessageChannel()
-      const network = new MessageChannel()
-      const owner = { pid: nextPid++, entry: payload.entry, restartKey: payload.restartKey, close }
-      const disk = new MessageChannel()
-      worker.postMessage({ pid: owner.pid, port: disk.port1 }, [disk.port1])
-      registry.attach(network.port1, owner)
+      let stop, reloadTimer
+      const owner = processes.add(payload.entry)
+      owner.force = () => complete({ failed: true, signal: 'SIGKILL', exitCode: 137 })
+      owner.restartKey = payload.restartKey
+      const notify = event => bridge?.notify(owner, event)
+      const vite = viteHost(worker, notify, output)
+      owner.connect = vite.connect
+      function onAsset(file) {
+        if (!vite.contains(file) && !file.includes('/node_modules/')) {
+          clearTimeout(reloadTimer)
+          reloadTimer = setTimeout(() => notify({ type: 'reload' }), 150)
+        }
+      }
       const command = pending
       command.cancel = () => {
-        close()
-        resolve({ failed: true, text: '^C', exitCode: 130 })
+        command.cancel = undefined
+        processes.stop(owner.pid, 'SIGINT')
       }
       function close() {
+        vite.close()
+        clearTimeout(reloadTimer)
         clearTimeout(timer)
-        worker.postMessage({ pid: owner.pid })
-        processes.delete(owner.pid)
         registry.disconnect(owner)
-        channel.port1.close()
-        frame.remove()
+        stop?.()
       }
       const timer = setTimeout(() => {
         close()
         resolve({ failed: true, text: 'Process timed out' })
-      }, 15000)
-      channel.port1.onmessage = async ({ data: result }) => {
-        // Compilation can be requested long after a server starts listening.
-        if (result.compile && result.reply instanceof MessagePort) {
-          worker.postMessage({ compile: result.compile, inline, reply: result.reply }, [result.reply])
-          return
-        }
-        if (result.output !== undefined) return print(result.output)
+      }, commandTimeout)
+      let inherited = ''
+      function output(text) {
+        if (owner.background) print(text)
+        else inherited += text
+      }
+
+      const supervisor = supervise({
+        runtime, worker, registry, owner, output, processes,
+        onAsset,
+        onRequest: (message, pid) => message.control === 'ps'
+          ? control('ps', message.args) : vite.handle(message, pid),
+        onListen() {
+          if (owner.background) notify({ type: 'reload' })
+        },
+        onExit(pid, code) {
+          vite.close(pid)
+          if (owner.watch && code) output('[watch] Waiting for a fix\n')
+        },
+      })
+
+      async function complete(result) {
+        if (command.cancelled && !owner.background) result = { failed: true, text: '^C', exitCode: 130 }
+        result.text = inherited + (result.text ?? '')
+        inherited = ''
         clearTimeout(timer)
-        if (processes.has(owner.pid)) {
+        if (owner.background) {
           if (result.text) print(result.text, result.failed ? 'error' : '')
           close()
           return
         }
         const bindings = registry.bindings(owner)
-        if (!result.listening || !bindings.length) {
-          close()
-        } else {
-          processes.set(owner.pid, owner)
-          result.text += `PID ${owner.pid} listening on ${bindings.map(b => b.port).join(', ')}\n`
-          if (bridge) try {
-            result.previewURL = await bridge.url(bindings[0])
-            result.text += 'HTTP preview is available in this tab.\n'
-          } catch (error) {
-            // Other processes can still connect without a preview worker.
-            result.text += error.message + '\n'
+        if (!result.persistent) close()
+        else {
+          owner.background = true
+          if (owner.watch) result.text += '[watch] Watching ' + payload.cwd + '\n'
+          if (!bindings.length) result.text += 'PID ' + owner.pid + (owner.watch ? ' watching files\n' : ' running\n')
+          else {
+            result.text += `PID ${owner.pid} listening on ${bindings.map(b => b.port).join(', ')}\n`
+            const web = bindings.find(binding => !binding.tcp)
+            if (bridge && web) try {
+              result.previewURL = await bridge.url(web)
+              result.text += 'HTTP preview is available in this tab.\n'
+            } catch (error) {
+              // Other processes can still connect without a preview worker.
+              result.text += error.message + '\n'
+            }
           }
         }
         command.cancel = undefined
-        resolve(result)
+        resolve({ ...owner.build, ...result })
       }
-      frame.onload = () => frame.contentWindow.postMessage(
-        { runtime, payload: { ...payload, inline, subprocess, networkPort: network.port2, disk: disk.port2 } }, sandboxFrame ? '*' : location.origin,
-        [channel.port2, disk.port2, network.port2, ...(subprocess ? [subprocess] : [])],
-      )
-      frame.srcdoc = `<meta http-equiv="Content-Security-Policy"
-        content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' ${scheme}; worker-src data:">
-        <script>
-        onmessage = ({ source, data, ports: [port, ...transfers] }) => {
-          if (source !== parent) return
-          onmessage = null
-          const worker = new Worker(data.runtime)
-          worker.onmessage = event => port.postMessage(event.data, event.ports)
-          worker.onerror = event => port.postMessage({ failed: true, text: event.message || 'This browser could not start the Node sandbox. Try Chromium.' })
-          worker.postMessage(data.payload, transfers)
-        }
-        </script>`
-      document.body.append(frame)
+      stop = supervisor.spawn(payload, complete)
     })
   }
 
-  function run(command, sources = {}, change) {
+  function enqueue(message) {
     return queue = queue.then(() => {
       if (failure) throw failure
       pending = Promise.withResolvers()
-      worker.postMessage({ command, sources, env, change })
+      worker.postMessage(message)
       return pending.promise
     })
   }
 
+  function run(command, sources = {}, change) {
+    return enqueue({ command, sources, env, change })
+  }
+  // An editor save needs no copy of the entire project and dependency tree.
+  run.sync = sources => enqueue({ sync: true, sources })
+  run.watching = () => processes.jobs().some(owner => owner.watch)
   run.interrupt = () => {
     if (!pending) return
     pending.cancelled = true

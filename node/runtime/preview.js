@@ -1,3 +1,6 @@
+import reload from './watch-client.js?raw'
+import socketClient from './socket-client.js?raw'
+
 function originFor(name) {
   const url = new URL(previewHosts.editor)
   url.hostname = name + '.' + url.hostname
@@ -17,7 +20,7 @@ function reserve(binding, lifetime) {
 
 // A persistent document on the preview origin lets a restarted service worker
 // rediscover its owner without keeping the worker alive or modifying app HTML.
-function bootstrap({ origin, frame, closed }, serve) {
+function bootstrap({ origin, frame, closed, clients, owner }, serve, registry) {
   const ready = Promise.withResolvers()
   const timer = setTimeout(() => ready.reject(Error('Preview worker unavailable at ' + origin)), 10000)
   closed.promise.then(() => ready.resolve())
@@ -29,7 +32,16 @@ function bootstrap({ origin, frame, closed }, serve) {
     port1.onmessage = ({ data, ports: [reply] }) => {
       if (data.ready) ready.resolve()
       else if (data.error) ready.reject(Error(data.error))
-      else if (reply) serve(data, reply, origin)
+      else if (reply && data.type === 'preview-socket') {
+        registry.upgrade(owner, data.port, { url: data.url, protocols: data.protocols, headers: { origin } }, reply)
+      } else if (reply && data.type === 'preview-hot') {
+        if (!owner.watch) return reply.close()
+        clients.add(reply)
+        reply.onmessage = ({ data, ports: [hot] }) => {
+          if (hot && typeof data?.base === 'string') owner.connect(data.base, hot)
+          else if (data === 'close') { clients.delete(reply); reply.close() }
+        }
+      } else if (reply) serve(data, reply, origin)
     }
     frame.contentWindow.postMessage('preview-connect', origin, [port2])
   }
@@ -83,6 +95,14 @@ export function previewBridge(registry, { origins, dialog, signOut }) {
       const listener = [...listeners.values()].find(item => item.origin === origin)
       if (!listener) return reply.postMessage({ status: 410 })
       const { port, token } = listener
+      const sockets = () => [...listeners.values()].filter(item => item.origin && registry.socket(listener.owner, item.port))
+      if (request.method === 'GET' || request.method === 'HEAD') {
+        const path = request.url.split('?')[0]
+        let body
+        if (path === '/__socket.js' && sockets().length) body = socketClient
+        if (listener.owner.watch && path === '/__reload.js') body = reload
+        if (body) return reply.postMessage({ status: 200, headers: { 'content-type': 'text/javascript' }, body })
+      }
       // Only the app's own origin can request or reuse its credentials.
       const authenticate = origin === source && credentials !== 'omit' && !('authorization' in request.headers)
       const sent = authenticate && listener.authorization
@@ -93,13 +113,19 @@ export function previewBridge(registry, { origins, dialog, signOut }) {
         reply.postMessage({ authenticating: true })
         const header = listener.authorization || await signIn(listener)
         if (header) {
+          result.body?.cancel?.()
           request.headers.authorization = header
           result = await registry.request(port, request, token)
           if (result.status === 401 && listener.authorization === header) listener.authorization = undefined
         }
         updateSignOut()
       }
-      reply.postMessage(result.error ? { status: result.error === 'ETIMEDOUT' ? 504 : 410 } : result)
+      if (result.status === 200 && result.headers?.['content-type']?.startsWith('text/html')) {
+        result.liveReload = listener.owner.watch
+        result.sockets = sockets().map(({ port, origin }) => [port, origin])
+      }
+      if (result.error) reply.postMessage({ status: result.error === 'ETIMEDOUT' ? 504 : 410 })
+      else reply.postMessage(result, result.body instanceof ReadableStream ? [result.body] : [])
     } catch (error) {
       reply.postMessage({ status: 500, body: error.message })
     } finally {
@@ -116,7 +142,7 @@ export function previewBridge(registry, { origins, dialog, signOut }) {
     editorWorker ??= navigator.serviceWorker.register('/preview-sw.js').then(() => navigator.serviceWorker.ready)
     listener.origin = await reserve(listener, listener.closed.promise)
     if (!listeners.has(listener.token)) return
-    await Promise.all([editorWorker, bootstrap(listener, serve)])
+    await Promise.all([editorWorker, bootstrap(listener, serve, registry)])
     if (!listeners.has(listener.token)) return
     const link = listener.link
     link.dataset.port = listener.port
@@ -131,19 +157,20 @@ export function previewBridge(registry, { origins, dialog, signOut }) {
   }
 
   function sync() {
-    const bindings = registry.bindings()
+    const bindings = registry.bindings().filter(binding => !binding.tcp)
     for (const [token, listener] of listeners) {
       if (bindings.some(binding => binding.token === token)) continue
       listeners.delete(token)
       listener.cancelLogin?.()
       updateSignOut()
+      for (const client of listener.clients) client.close()
       listener.frame.remove()
       listener.link.remove()
       listener.closed.resolve()
     }
     for (const binding of bindings) {
       if (listeners.has(binding.token)) continue
-      const listener = { ...binding, closed: Promise.withResolvers(),
+      const listener = { ...binding, clients: new Set(), closed: Promise.withResolvers(),
         frame: document.createElement('iframe'), link: document.createElement('a') }
       listeners.set(binding.token, listener)
       listener.ready = start(listener)
@@ -153,6 +180,11 @@ export function previewBridge(registry, { origins, dialog, signOut }) {
 
   return {
     sync,
+    notify(owner, event) {
+      for (const listener of listeners.values()) {
+        if (listener.owner === owner) for (const client of listener.clients) client.postMessage(event)
+      }
+    },
     async url({ token }) {
       const url = await listeners.get(token)?.ready
       if (!url) throw Error('Preview session ended')

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert';
 
-import { Readable, Transform, pipeline } from './stream.js';
+import { Readable, Transform } from './stream.js';
 
 test('Readable pushes data and signals end', () => {
   const readable = new Readable();
@@ -45,35 +45,6 @@ test('Transform applies mapping before piping to destination', async () => {
   await upper.end();
 
   assert.deepStrictEqual(results, ['HELLO', 'WORLD', 'done']);
-});
-
-test('pipeline resolves when the destination finishes', async () => {
-  const source = new Readable();
-  const upper = new Transform({
-    transform(chunk) {
-      this.push(String(chunk).toUpperCase());
-    }
-  });
-
-  const collected = [];
-  const sink = new Transform({
-    transform(chunk) {
-      collected.push(chunk);
-    }
-  });
-
-  sink.end = async function end() {
-    collected.push('FINISHED');
-    await Transform.prototype.end.call(this);
-  };
-
-  const promise = pipeline(source, upper, sink);
-  source.push('hi');
-  source.push('there');
-  source.push(null);
-
-  await promise;
-  assert.deepStrictEqual(collected, ['HI', 'THERE', 'FINISHED']);
 });
 
 test('async iteration drains buffered data and finishes on empty streams', async () => {

@@ -53,7 +53,7 @@ async function serve({ request, clientId }, url) {
   return response(result, request)
 }
 
-function response({ status, headers, body }, request) {
+async function response({ status, headers, body, liveReload, sockets }, request) {
   const fields = new Headers(headers)
   fields.set('cache-control', 'no-store')
   fields.set('referrer-policy', 'no-referrer')
@@ -61,7 +61,36 @@ function response({ status, headers, body }, request) {
     if (!fields.has('cross-origin-embedder-policy')) fields.set('cross-origin-embedder-policy', 'credentialless')
     if (!fields.has('cross-origin-resource-policy')) fields.set('cross-origin-resource-policy', 'cross-origin')
   }
+  if ((liveReload || sockets?.length) && request.mode === 'navigate' && request.method === 'GET') {
+    fields.delete('content-length')
+    if (body instanceof ReadableStream) body = await new Response(body).arrayBuffer()
+    if (sockets?.length) {
+      const routes = new Map(sockets)
+      const script = '<script src="/__socket.js" data-routes="' + encodeURIComponent(JSON.stringify(sockets)) + '"></script>'
+      let html = typeof body === 'string' ? body : new TextDecoder().decode(body)
+      // Loopback scripts served by this job must use its reserved browser origins.
+      html = html.replace(/(<script\b[^>]*?\ssrc=["'])http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):(\d+)(?=\/)/gi,
+        (match, prefix, port) => {
+          if (!routes.has(+port)) return match
+          // The application supplied its own client for this endpoint.
+          liveReload = false
+          return prefix + routes.get(+port)
+        })
+      body = html.replace(/^(\s*(?:<!doctype[^>]*>)?)/i, '$1' + script)
+    }
+    if (liveReload) body = new Blob([body, '<script type="module" src="/__reload.js"></script>'])
+  }
   if (status === 410) body ??= 'Preview session ended'
   if (request.method === 'HEAD' || [204, 205, 304].includes(status)) body = null
   return new Response(body, { status, headers: fields })
 }
+
+// Transfer the page's update port once. Updates then survive worker suspension.
+self.addEventListener('message', event => {
+  if (!preview || !['preview-hot', 'preview-socket'].includes(event.data?.type) || !event.ports[0] ||
+      !event.source?.url || new URL(event.source.url).origin !== location.origin) return
+  event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clients => {
+    const owner = clients.find(client => client.frameType === 'nested' && new URL(client.url).pathname === bridge)
+    owner?.postMessage(event.data, event.ports)
+  }))
+})

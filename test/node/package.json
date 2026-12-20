@@ -11,7 +11,6 @@
     "@shikijs/engine-javascript": "4.0.2",
     "@shikijs/langs": "4.0.2",
     "@shikijs/primitive": "4.0.2",
-    "modern-tar": "0.8.7",
     "npm": "11.9.0"
   }
 }

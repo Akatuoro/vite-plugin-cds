@@ -1,5 +1,6 @@
 import { expect, test as base } from '@playwright/test'
 import { createHash, randomUUID } from 'node:crypto'
+import npm from 'npm/package.json' with { type: 'json' }
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -16,7 +17,15 @@ const registry = 'https://registry.npmjs.org/**'
 
 async function useRegistry(route) {
   const request = route.request()
+  // Keep dependency reports and CLI update checks local during fixture runs.
   if (request.method() !== 'GET') return route.fallback()
+  if (request.url() === 'https://registry.npmjs.org/npm') {
+    const { name, version } = npm
+    return route.fulfill({
+      json: { name, 'dist-tags': { latest: version }, versions: { [version]: { name, version } } },
+      headers: { 'Access-Control-Allow-Origin': '*' },
+    })
+  }
   const key = createHash('sha256')
     .update(request.url()).update('\0').update(request.headers().accept || '')
     .digest('hex')
@@ -77,7 +86,10 @@ export const test = base.extend({
       throw Error('PLAYGROUND_REGISTRY must be auto, record, replay or live')
     }
     if (mode === 'record') await mkdir(directory, { recursive: true })
-    if (mode !== 'live') await context.route(registry, useRegistry)
+    if (mode !== 'live') {
+      await context.route(registry, useRegistry)
+      await context.route('**/__fetch/registry/-/npm/v1/security/**', route => route.fulfill({ json: {} }))
+    }
     await use(context)
   },
 })

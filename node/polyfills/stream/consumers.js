@@ -1,27 +1,13 @@
 import Buffer from '../buffer.js';
 
-async function collect(readable) {
-  if (!readable || typeof readable[Symbol.asyncIterator] !== 'function') {
-    throw new TypeError('Provided value is not an async iterable stream');
-  }
-
+export async function buffer(readable) {
   const chunks = [];
   for await (const chunk of readable) {
-    chunks.push(chunk);
+    if (chunk instanceof Uint8Array) chunks.push(chunk);
+    else if (chunk instanceof ArrayBuffer || ArrayBuffer.isView(chunk)) chunks.push(Buffer.from(chunk));
+    else chunks.push(Buffer.from(String(chunk)));
   }
-  return chunks;
-}
-
-export async function buffer(readable) {
-  const chunks = await collect(readable);
-  const buffers = chunks.map((chunk) => {
-    if (Buffer.isBuffer(chunk)) return chunk;
-    if (typeof chunk === 'string') return Buffer.from(chunk);
-    if (chunk instanceof ArrayBuffer) return Buffer.from(chunk);
-    if (ArrayBuffer.isView(chunk)) return Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
-    return Buffer.from(String(chunk));
-  });
-  return Buffer.concat(buffers);
+  return Buffer.concat(chunks);
 }
 
 export async function text(readable) {

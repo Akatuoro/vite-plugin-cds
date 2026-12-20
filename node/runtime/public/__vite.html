@@ -1,0 +1,44 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; worker-src blob:">
+<title>Vite sandbox</title>
+<script>
+  // WASI threads require cross-origin isolation. Keep shared memory local
+  // to this disposable origin and forward only filesystem messages.
+  onmessage = ({ source, origin, data, ports: [control, disk] }) => {
+    if (source !== parent || parent === self || !control || !disk) return
+    const editor = new URL(origin)
+    if (editor.protocol !== location.protocol || editor.port !== location.port ||
+        location.hostname !== 'vite-' + data.token + '.' + editor.hostname) return
+    onmessage = null
+    try {
+      if (!crossOriginIsolated) throw Error('Vite requires a cross-origin isolated frame')
+      const channel = new MessageChannel()
+      let state, bytes
+      disk.onmessage = ({ data: { size, revision, type, length, chunk } }) => {
+        if (size) {
+          const buffer = new SharedArrayBuffer(size)
+          state = new Int32Array(buffer, 0, 4)
+          bytes = new Uint8Array(buffer, state.byteLength)
+          channel.port1.postMessage({ buffer })
+        }
+        if (revision !== undefined) Atomics.store(state, 1, revision)
+        if (!chunk) return
+        bytes.set(chunk)
+        state[2] = length
+        state[3] = type
+        Atomics.store(state, 0, 1)
+        Atomics.notify(state, 0)
+      }
+      channel.port1.onmessage = event => disk.postMessage(event.data)
+      const worker = new Worker(URL.createObjectURL(data.source), { type: 'module' })
+      worker.onerror = event => control.postMessage({ failed: true, text: event.message || 'Vite worker failed' })
+      worker.onmessage = event => control.postMessage(event.data)
+      control.onmessage = event => worker.postMessage(event.data, event.ports)
+      data.value.wasi.worker = URL.createObjectURL(data.value.wasi.worker)
+      worker.postMessage({ id: data.id, method: 'start', value: { ...data.value, disk: channel.port2 } }, [channel.port2])
+    } catch (error) {
+      control.postMessage({ failed: true, text: error.message })
+    }
+  }
+</script>

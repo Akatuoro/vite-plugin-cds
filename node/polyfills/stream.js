@@ -1,32 +1,15 @@
-class EventedStream extends EventTarget {
-  on(event, listener) {
-    const wrapped = (evt) => listener(...(evt.detail ?? []));
-    this.addEventListener(event, wrapped);
-    return wrapped;
-  }
+import { StringDecoder } from './string_decoder.js';
+import { EventEmitter } from './events.js';
+import { Buffer } from './buffer.js';
 
-  off(event, listener) {
-    this.removeEventListener(event, listener);
-  }
-
-  once(event, listener) {
-    const wrapped = (evt) => listener(...(evt.detail ?? []));
-    this.addEventListener(event, wrapped, { once: true });
-    return wrapped;
-  }
-
-  emit(event, ...args) {
-    const evt = new CustomEvent(event, { detail: args });
-    this.dispatchEvent(evt);
-    return !evt.defaultPrevented;
-  }
-}
-
-export class Readable extends EventedStream {
+export class Readable extends EventEmitter {
   constructor(options = {}) {
     super();
     this._buffer = [];
-    this._read = options.read;
+    if (options.read) this._read = options.read;
+    this._readableState = { length: 0, endEmitted: false };
+    this._paused = false;
+    this._highWaterMark = options.highWaterMark ?? 65536;
     this.readable = true;
     this.destroyed = false;
   }
@@ -50,30 +33,76 @@ export class Readable extends EventedStream {
     return readable;
   }
 
+  setEncoding(encoding) {
+    this._readableState.decoder = new StringDecoder(encoding);
+    return this;
+  }
+
   read() {
-    if (this._buffer.length === 0 && typeof this._read === 'function') {
-      this._read();
-    }
-    return this._buffer.shift() ?? null;
+    const chunk = this._buffer.shift();
+    if (chunk != null) this._readableState.length -= chunk.length ?? 1;
+    if (!this._buffer.length) this._read?.();
+    return chunk ?? null;
   }
 
   push(chunk) {
     if (this.destroyed) return false;
+    const decoder = this._readableState.decoder;
+    if (decoder) {
+      if (chunk === null) {
+        this._readableState.decoder = undefined;
+        const tail = decoder.end();
+        if (tail) this.push(tail);
+      } else if (typeof chunk !== 'string') {
+        chunk = decoder.write(chunk);
+        if (!chunk) return true;
+      }
+    }
     if (chunk === null) {
       this.readable = false;
+      this._readableState.endEmitted = true;
       this.emit('end');
-      this.emit('close');
+      if (!this._writableState) this.emit('close');
       return false;
     }
+    if (!this._paused && (this._flowing || this.listenerCount('data'))) this.emit('data', chunk);
+    else {
+      this._buffer.push(chunk);
+      this._readableState.length += chunk.length ?? 1;
+      this.emit('readable');
+    }
+    return !this._paused && this._readableState.length < this._highWaterMark;
+  }
 
-    this._buffer.push(chunk);
-    this.emit('data', chunk);
-    return true;
+  unshift(chunk) {
+    this._buffer.unshift(chunk);
+    this._readableState.length += chunk.length;
+  }
+
+  on(event, listener) {
+    super.on(event, listener);
+    if (event === 'data' && !this._paused && this._buffer.length) queueMicrotask(() => this.resume());
+    return this;
+  }
+
+  isPaused() { return this._paused; }
+  pause() { this._paused = true; return this; }
+  resume() {
+    this._paused = false;
+    this._flowing = true;
+    while (!this._paused && this._buffer.length) this.emit('data', this.read());
+    if (!this._paused) this._read?.();
+    return this;
   }
 
   pipe(destination) {
     this.on('data', (chunk) => {
-      if (typeof destination.write === 'function') destination.write(chunk);
+      if (typeof destination.write === 'function') {
+        if (destination.write(chunk) === false) {
+          this.pause();
+          destination.once('drain', () => this.resume());
+        }
+      }
       else if (typeof destination.push === 'function') destination.push(chunk);
     });
     this.on('end', () => {
@@ -85,18 +114,130 @@ export class Readable extends EventedStream {
   async *[Symbol.asyncIterator]() {
     let wake;
     const notify = () => wake?.();
-    const data = this.on('data', notify);
-    const end = this.on('end', notify);
+    this.on('readable', notify);
+    this.on('end', notify);
     try {
       while (this.readable || this._buffer.length) {
-        if (this._buffer.length) yield this._buffer.shift();
+        if (this._buffer.length) yield this.read();
         else await new Promise(resolve => { wake = resolve; });
       }
       if (this.errored) throw this.errored;
     } finally {
-      this.off('data', data);
-      this.off('end', end);
+      this.off('readable', notify);
+      this.off('end', notify);
     }
+  }
+}
+
+// Writable and Duplex share one ordered write queue. A stream may complete
+// _write synchronously or wait for its peer to accept more data.
+const writable = Base => class extends Base {
+  constructor(options = {}) {
+    super(options);
+    if (options.write) this._write = options.write;
+    if (options.final) this._final = options.final;
+    this.writable = true;
+    this._writableState = {
+      queue: [], length: 0, highWaterMark: options.highWaterMark ?? 65536,
+      corked: 0, writing: false, finished: false, needDrain: false, errorEmitted: false,
+    };
+  }
+
+  cork() { this._writableState.corked++; }
+  uncork() {
+    const state = this._writableState;
+    if (state.corked) state.corked--;
+    this._flushWrites();
+  }
+
+  write(chunk, encoding, callback) {
+    if (typeof encoding === 'function') { callback = encoding; encoding = undefined; }
+    if (!this.writable) throw Error('write after end');
+    const state = this._writableState;
+    if (!Buffer.isBuffer(chunk)) chunk = Buffer.from(chunk, encoding);
+    state.queue.push({ chunk, callback });
+    state.length += chunk.length;
+    if (state.length >= state.highWaterMark) state.needDrain = true;
+    this._flushWrites();
+    return !state.needDrain;
+  }
+
+  _flushWrites() {
+    const state = this._writableState;
+    if (state.writing || state.corked || state.finished || this.destroyed) return;
+    if (state.queue.length) {
+      state.writing = true;
+      const { chunk, callback } = state.current = state.queue.shift();
+      this._write(chunk, 'buffer', error => queueMicrotask(() => {
+        if (this.destroyed) return;
+        state.current = null;
+        state.writing = false;
+        state.length -= chunk.length;
+        callback?.(error);
+        if (error) return this.destroy(error);
+        if (!state.length && state.needDrain) {
+          state.needDrain = false;
+          this.emit('drain');
+        }
+        this._flushWrites();
+      }));
+    } else if (!this.writable) {
+      state.writing = true;
+      const finish = error => {
+        if (error) return this.destroy(error);
+        state.finished = true;
+        this.emit('finish');
+        if (this.readable === false) this.destroy();
+      };
+      if (this._final) this._final(finish);
+      else finish();
+    }
+  }
+
+  end(chunk, encoding, callback) {
+    if (typeof chunk === 'function') { callback = chunk; chunk = undefined; }
+    if (typeof encoding === 'function') { callback = encoding; encoding = undefined; }
+    if (callback) this.once('finish', callback);
+    if (chunk != null) this.write(chunk, encoding);
+    this.writable = false;
+    this._writableState.corked = 0;
+    this._flushWrites();
+    return this;
+  }
+
+  destroy(error) {
+    if (this.destroyed) return this;
+    this.destroyed = true;
+    this.writable = false;
+    const state = this._writableState;
+    const done = err => queueMicrotask(() => {
+      if (state.current || state.queue.length) {
+        const failure = err ?? Object.assign(Error('Stream destroyed'), { code: 'ERR_STREAM_DESTROYED' });
+        state.current?.callback?.(failure);
+        state.current = null;
+        for (const item of state.queue.splice(0)) item.callback?.(failure);
+      }
+      state.length = 0;
+      if (err) {
+        this._writableState.errorEmitted = true;
+        this.emit('error', err);
+      }
+      this.emit('close');
+    });
+    if (this._destroy) this._destroy(error, done);
+    else done(error);
+    return this;
+  }
+};
+
+export class Writable extends writable(EventEmitter) {}
+export class Duplex extends writable(Readable) {
+  constructor(options = {}) {
+    super(options);
+    this.once('end', () => {
+      if (this._writableState.finished) this.destroy();
+      else if (options.allowHalfOpen === false && this.writable) queueMicrotask(() => this.end());
+    });
   }
 }
 
@@ -195,4 +336,4 @@ export function pipeline(...streams) {
   return promise;
 }
 
-export default { Readable, Transform, PassThrough, pipeline };
+export default { Readable, Writable, Duplex, Transform, PassThrough, pipeline };

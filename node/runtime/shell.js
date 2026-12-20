@@ -1,3 +1,4 @@
+import { resolveExecutable } from './executable.js'
 import fs from '../polyfills/fs/index.js'
 import path from '../polyfills/path.js'
 
@@ -54,7 +55,8 @@ function tokenize(command, env) {
   return tokens
 }
 
-function parse(command, env) {
+export function parse(command, env) {
+  if (Array.isArray(command)) return [{ argv: command, redirects: [] }]
   const tokens = tokenize(command, env)
   const commands = []
   let argv = []
@@ -107,6 +109,12 @@ export function createShell(execute, initialCwd = home, env = {}) {
   const absolute = file => path.resolve(cwd, file)
   const builtins = {
     pwd: () => cwd + '\n',
+    command([flag, name]) {
+      if (flag !== '-v' || !name) throw Error('Usage: command -v <name>')
+      const file = Object.hasOwn(builtins, name) ? name : resolveExecutable(name, cwd, env)
+      if (!file) throw Error(name + ': command not found')
+      return file + '\n'
+    },
     ls(args) {
       const { files, flags } = operands('ls', args, 'a')
       if (!files.length) files.push('.')
@@ -149,8 +157,9 @@ export function createShell(execute, initialCwd = home, env = {}) {
   }
 
   return {
+    has: name => Object.hasOwn(builtins, name),
     get cwd() { return cwd },
-    async run(command) {
+    async run(command, stdout) {
       const output = []
       const result = { text: '', failed: false }
       try {
@@ -167,10 +176,12 @@ export function createShell(execute, initialCwd = home, env = {}) {
           const [name, ...args] = argv
           const { text = '', failed = false, ...details } = Object.hasOwn(builtins, name)
             ? { text: builtins[name](args) }
-            : await execute(argv, cwd)
+            : await execute(argv, cwd, outputFile)
           Object.assign(result, details)
           if (outputFile && !failed) {
             fs.appendFileSync(outputFile, text)
+          } else if (stdout && text && !failed) {
+            stdout.write(text)
           } else if (text) {
             output.push(text)
           }

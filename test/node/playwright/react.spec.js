@@ -12,4 +12,20 @@ test('add React to bookshop', async ({ page }) => {
   await run(page, 'npm run dev -w catalog')
   await expect(preview.getByRole('heading', { name: 'Books' })).toBeVisible()
   await expect(preview.getByText('Wuthering Heights')).toBeVisible()
+  await page.getByRole('button', { name: 'bookshop/app/catalog/src/App.jsx' }).click()
+  const editor = page.getByLabel('Source code')
+  const source = await editor.inputValue()
+  await editor.fill(source.replace('<h1>Books', '<h1>Catalog'))
+  await expect(preview.getByRole('heading', { name: 'Catalog' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'bookshop/app/catalog/vite.config.js' }).click()
+  const config = await editor.inputValue()
+  await editor.fill(config + '\nthrow Error("broken config")')
+  await expect(page.getByRole('log')).toContainText('broken config')
+  await editor.fill(config.replace('plugins: [', `plugins: [{
+    name: 'catalog-test',
+    transform(code, id) { if (id.endsWith('App.jsx')) return code.replace('Catalog', 'Recovered') }
+  },`))
+  await expect(preview.getByRole('heading', { name: 'Recovered' })).toBeVisible({ timeout: 10000 })
+  await expect(preview.getByText('Wuthering Heights')).toBeVisible()
 })

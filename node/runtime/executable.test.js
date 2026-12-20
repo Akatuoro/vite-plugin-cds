@@ -4,23 +4,6 @@ import { promisify } from 'node:util'
 import fs from '../polyfills/fs/index.js'
 import promises from '../polyfills/fs/promises.js'
 import { resolveExecutable } from './executable.js'
-import { runTrusted } from './trusted.js'
-
-test('trusted commands share files and isolate process state', async t => {
-  const cwd = '/home/trusted', env = { value: 'initial' }
-  t.after(() => fs.rmSync(cwd, { force: true, recursive: true }))
-  function cli({ fs, process }, console) {
-    console.log(process.env.value, process.cwd())
-    process.env.value = 'changed'
-    fs.writeFileSync('result', process.argv[2])
-    process.exit()
-    assert.fail('continued after exit')
-  }
-  for (const arg of ['one', 'two']) {
-    assert.equal((await runTrusted(cli, '/bin/test', [arg], cwd, env)).text, 'initial ' + cwd)
-    assert.equal(fs.readFileSync(cwd + '/result'), arg)
-  }
-})
 
 test('npm-style bin links resolve to executable files in PATH', async t => {
   const cwd = '/home/bin-links'

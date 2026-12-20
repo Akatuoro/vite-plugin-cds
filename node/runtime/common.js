@@ -6,26 +6,16 @@ import { Buffer } from '../polyfills/buffer.js'
 import { EventEmitter } from '../polyfills/events.js'
 import * as util from '../polyfills/util.js'
 import * as stream from '../polyfills/stream.js'
+import perf_hooks from '../polyfills/perf_hooks.js'
 import crypto from '../polyfills/crypto.js'
 
-export function mountSystem(bins = []) {
-  const builtin = '# built into the browser runtime'
-  mountReadOnly('/bin', { '/bin/node': builtin, '/bin/rolldown': builtin })
-  for (const program of bins) fs.writeFileSync(program, builtin, { mode: 0o755 })
-}
-
-export function mountReadOnly(dir, files) {
-  for (const [file, content] of Object.entries(files)) {
-    fs.writeFileSync(file, content, { mode: file.includes('/bin/') ? 0o555 : 0o444 })
-  }
-  fs.mount(dir)
-}
-
+export const execPath = '/usr/local/bin/node'
 export const version = 'v24.0.0'
 export function createProcess(entry, args, cwd, options) {
   return Object.assign(new EventEmitter(), {
-    browser: true, version, versions: { node: version.slice(1) }, platform: 'browser',
-    cwd: () => cwd, argv: ['/bin/node', entry, ...args], execPath: '/bin/node',
+    browser: true, version, versions: { node: version.slice(1) }, platform: 'linux', arch: 'wasm32',
+    umask: () => 0o022, report: { getReport: () => ({ header: {}, sharedObjects: [] }) },
+    cwd: () => cwd, argv: [execPath, entry, ...args], execPath,
     stdin: { isTTY: false }, nextTick: (fn, ...args) => queueMicrotask(() => fn(...args)),
   }, options)
 }
@@ -38,9 +28,18 @@ export function timer(schedule) {
 }
 
 export const builtins = {
-  fs, 'fs/promises': promises, path, os, crypto, util, stream, buffer: { Buffer }, events: EventEmitter,
+  fs, 'fs/promises': promises, path, os, crypto, perf_hooks, util, stream: Object.assign(class Stream extends EventEmitter {}, stream), buffer: { Buffer }, events: EventEmitter,
+  'timers/promises': { setTimeout: (ms, value) => new Promise(resolve => setTimeout(resolve, ms, value)) },
   querystring: { parse: value => Object.fromEntries(new URLSearchParams(value)), stringify: value => new URLSearchParams(value).toString() },
-  url: { URL, URLSearchParams, pathToFileURL: file => new URL(file, 'file:///'), fileURLToPath: url => new URL(url).pathname },
+  url: { URL, URLSearchParams,
+    format(value, { auth = true, fragment = true, search = true } = {}) {
+      const url = new URL(value)
+      if (!auth) url.username = url.password = ''
+      if (!fragment) url.hash = ''
+      if (!search) url.search = ''
+      return url.href
+    },
+    pathToFileURL: file => new URL(file, 'file:///'), fileURLToPath: url => new URL(url).pathname },
   readline: { createInterface() { throw Error('Interactive terminal input is unavailable in the browser runtime') } },
 }
 
