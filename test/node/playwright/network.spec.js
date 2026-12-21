@@ -7,7 +7,13 @@ async function node(page, source) {
   return run(page, 'node index.js')
 }
 
+async function installExpress(page) {
+  await run(page, "echo '{}' > package.json")
+  expect(await run(page, 'npm install express@5.2.1')).toContain('added')
+}
+
 test('Node and Express share virtual localhost with a client process and the preview', async ({ page }) => {
+  await installExpress(page)
   const frame = page.locator('iframe[title="Preview"]')
   const body = frame.contentFrame().locator('body')
   const plain = `
@@ -142,6 +148,7 @@ test('Node programs can query SQLite without a toolkit or project dependency', a
 })
 
 test('preview loads cross-origin scripts and supports redirects, XHR and binary fetch', async ({ page }) => {
+  await installExpress(page)
   await node(page, `
     require('http').createServer((req, res) => {
       res.setHeader('content-type', 'text/javascript')
@@ -150,11 +157,12 @@ test('preview loads cross-origin scripts and supports redirects, XHR and binary 
   `)
   const script = await page.locator('#origins a').getAttribute('href')
   await node(page, `
-    const app = require('express')()
+    const express = require('express')
+    const app = express()
     app.get('/', (req, res) => res.redirect(308, '/start'))
     app.get('/start', (req, res) => res.send('<script src="${script}asset.js"></script><script type="module" src="/main.js"></script>'))
     app.get('/main.js', (req, res) => res.set('content-type', 'text/javascript').send('document.body.textContent = window.externalValue'))
-    app.patch('/bytes', (req, res) => res.status(201).send(req.body))
+    app.patch('/bytes', express.raw(), (req, res) => res.status(201).send(req.body))
     app.delete('/item', (req, res) => res.sendStatus(204))
     app.listen(3006)
   `)
@@ -163,7 +171,7 @@ test('preview loads cross-origin scripts and supports redirects, XHR and binary 
   // An HTTP relay would fail these requests with the network disconnected.
   await page.context().setOffline(true)
   expect(await body.evaluate(async () => {
-    const response = await fetch('/bytes', { method: 'PATCH', body: new Uint8Array([0, 128, 255]) })
+    const response = await fetch('/bytes', { method: 'PATCH', headers: { 'Content-Type': 'application/octet-stream' }, body: new Uint8Array([0, 128, 255]) })
     const xhr = new XMLHttpRequest()
     const deleted = new Promise(resolve => { xhr.onload = () => resolve(xhr.status) })
     xhr.open('DELETE', '/item')
@@ -324,15 +332,19 @@ test('raw TCP sockets exchange bytes without opening an HTTP preview', async ({ 
   await expect(page.getByRole('log')).toContainText('echo 002aff')
 })
 
-test('installed Express 5 handles JSON, routes and errors over virtual HTTP', async ({ page }) => {
+test('installed Express 5 serves static files, JSON, routes and errors over virtual HTTP', async ({ page }) => {
   test.setTimeout(90000)
-  await run(page, "echo '{}' > package.json")
-  expect(await run(page, 'npm install express@5.2.1')).toContain('added')
+  await installExpress(page)
   const startup = await node(page, `
-    const express = require('./node_modules/express')
+    const express = require('express')
     const app = express()
+    const fs = require('node:fs')
+    fs.mkdirSync('public')
+    fs.writeFileSync('public/example.txt', 'static asset')
+    app.use(express.static('public'))
     app.use(express.json())
     app.get('/', (req, res) => res.send('installed Express'))
+    app.get('/fail', (req, res, next) => setImmediate(next, new Error('deferred error')))
     app.post('/item/:id', (req, res) => {
       res.status(201).json({ id: req.params.id, value: req.body.value, q: req.query.q })
     })
@@ -342,6 +354,11 @@ test('installed Express 5 handles JSON, routes and errors over virtual HTTP', as
   expect(startup).toContain('listening on 4831')
   const body = page.frameLocator('iframe[title="Preview"]').locator('body')
   await expect(body).toHaveText('installed Express')
+  expect(await body.evaluate(async () => (await fetch('/fail')).text())).toBe('deferred error')
+  expect(await body.evaluate(async () => {
+    const response = await fetch('/example.txt', { headers: { Range: 'bytes=7-11' } })
+    return [response.status, await response.text(), response.headers.has('etag')]
+  })).toEqual([206, 'asset', true])
   expect(await node(page, `
     fetch('http://localhost:4831/item/3?q=test', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({value: 42})

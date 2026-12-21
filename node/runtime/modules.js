@@ -40,7 +40,7 @@ function commonJS(source) {
   return source
 }
 
-export function moduleLoader(builtins, resolution, inline, adapter) {
+export function moduleLoader(builtins, resolution, inline, adapter, compileRequire) {
   function moduleURL(source, file) {
     return scriptURL(script(source + '\n//# sourceURL=' + encodeURI(file), inline))
   }
@@ -70,8 +70,14 @@ export function moduleLoader(builtins, resolution, inline, adapter) {
         if (file.endsWith('.json')) mod.exports = JSON.parse(source)
         else {
           const code = source.replace(/^#![^\n]*/, '')
-          const fn = new Function('module', 'exports', 'require', '__filename', '__dirname',
-            commonJS(code) + '\n//# sourceURL=' + encodeURI(file))
+          const wrap = body => new Function('module', 'exports', 'require', '__filename', '__dirname',
+            commonJS(body) + '\n//# sourceURL=' + encodeURI(file))
+          let fn
+          try { fn = wrap(code) }
+          catch (error) {
+            if (!(error instanceof SyntaxError) || !isModule(file, code)) throw error
+            fn = wrap(compileRequire(code))
+          }
           fn.call(mod.exports, mod, mod.exports, mod.require, file, path.dirname(file))
         }
         return mod.exports

@@ -1,4 +1,6 @@
 import path from '../path.js';
+import { Buffer } from '../buffer.js';
+import { Readable } from '../stream.js';
 
 function error(code, syscall, file) {
   return Object.assign(new Error(`${code}: ${syscall} '${file}'`), { code, syscall, path: file });
@@ -9,6 +11,7 @@ const encode = value => (encoder ??= new TextEncoder()).encode(value);
 const constants = { F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1 };
 
 export function stats(value) {
+  if (value.ctimeMs !== undefined) value.ctime = new Date(value.ctimeMs);
   if (value.mtimeMs !== undefined) value.mtime = new Date(value.mtimeMs);
   const type = value.mode & 0o170000;
   value.isFile = () => type === 0o100000;
@@ -25,7 +28,7 @@ class Node {
     this.name = name;
     this.mode = mode;
     this.ino = nextIno++;
-    this.mtimeMs = Date.now();
+    this.ctimeMs = this.mtimeMs = Date.now();
     this.data = data;
     if ((mode & 0o170000) === 0o040000) this.children = new Map();
     parent?.children.set(name, this);
@@ -39,9 +42,9 @@ class Node {
   get link() { return (this.mode & 0o170000) === 0o120000; }
 
   stat() {
-    const { mode, ino, mtimeMs, data } = this;
+    const { mode, ino, mtimeMs, ctimeMs, data } = this;
     const size = typeof data === 'string' ? encode(data).length : data?.byteLength ?? data?.size ?? 0;
-    return stats({ mode, ino, mtimeMs, size });
+    return stats({ mode, ino, mtimeMs, ctimeMs, size });
   }
 }
 
@@ -236,9 +239,9 @@ export class InMemoryFS {
     this.realpath.native = this.realpath;
   }
 
-  #changed(file, target, event) {
+  #changed(file, target, event, resolved) {
     this.#revision++;
-    this.onChange?.(this.revision, file, target, event);
+    this.onChange?.(this.revision, file, target, event, resolved);
   }
 
   // Walk once, stopping at a mount so its owner resolves the remaining links.
@@ -315,9 +318,11 @@ export class InMemoryFS {
       const params = target ? [target] : index ? [args[0]] : args.slice(1);
       const result = entry[name](...params);
       if (!reads.has(name)) {
+        if (entry.node) entry.node.ctimeMs = Date.now();
         const to = target ? path.resolve(this.cwd, args[1]) : undefined;
         const rename = !entry.node || target || ['unlinkSync', 'rmSync', 'rmdirSync'].includes(name);
-        this.#changed(path.resolve(this.cwd, file), to, rename ? 'rename' : 'change');
+        // Watchers use the requested path. Content snapshots need the actual file behind links.
+        this.#changed(path.resolve(this.cwd, file), to, rename ? 'rename' : 'change', rename ? undefined : entry.node.path);
       }
       return result;
     } catch (err) {
@@ -330,6 +335,22 @@ export class InMemoryFS {
       if (optional && err.code === 'ENOENT') return;
       throw err.redirect ? error('ELOOP', name, file) : err;
     }
+  }
+
+  createReadStream(file, options = {}) {
+    const { start = 0, end = Infinity } = options;
+    const stream = new Readable();
+    const encoding = typeof options === 'string' ? options : options.encoding;
+    if (encoding) stream.setEncoding(encoding);
+    // Virtual files are already in memory. Slice bytes before decoding ranges.
+    this.readFile(file, (err, contents) => {
+      if (stream.destroyed) return;
+      if (err) return stream.destroy(err);
+      const data = Buffer.from(contents).subarray(start, end + 1);
+      if (data.length) stream.push(data);
+      stream.push(null);
+    });
+    return stream;
   }
 
   openSync(file, flags, mode) {

@@ -2,7 +2,8 @@ import { expect, editorTest as test } from './registry.js'
 
 test('edit and activate an admin book draft with UI5 multipart batches', async ({ page }) => {
   test.setTimeout(90000)
-  await page.locator('[popovertarget=examples]').click()
+  await page.click('[popovertarget=project-menu]')
+  await page.click('#examples summary')
   await page.getByLabel('Example', { exact: true }).selectOption('cap')
   await page.locator('#run-example').click()
   const preview = page.frameLocator('iframe[title="Preview"]')

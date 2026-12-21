@@ -1,6 +1,9 @@
 import { highlight } from './syntax.js'
 import { createExplorer } from './explorer.js'
 import { compact, showOutput, openEditor, showPreviewPanel, removePreview, scrollOutput } from './workspace.js'
+import { githubParams, importGithub } from './github.js'
+import { projectDialog, projectURL } from './projects.js'
+import { checkpoints, readHash } from './snapshots.js'
 import { openProject } from './storage.js'
 import { httpFrame } from './http-frame.js'
 import starter from './examples/server.js?raw'
@@ -8,13 +11,16 @@ import { examples } from './examples.js'
 import { fetchOrigins } from './fetch-origins.js'
 import { createRuntime } from '../../node/runtime/index.js'
 
-const input = document.querySelector('footer input')
+const params = new URLSearchParams(location.search)
+const github = params.has('github') || params.has('gist')
+const temporary = github || location.hash.startsWith('#project') || params.has('checkpoint') || params.has('embed')
+const shared = document.querySelector('#shared')
+const projectCommand = shared.querySelector('input')
+const launchButton = shared.querySelector('button')
+const input = document.querySelector('footer form input')
 const editor = document.querySelector('textarea')
 const log = document.querySelector('[role="log"]')
 const picker = document.querySelector('#example')
-const runApp = document.querySelector('#run-app')
-const menuRun = document.querySelector('#menu-run')
-const runButton = document.querySelector('#run')
 const runExampleButton = document.querySelector('#run-example')
 const status = document.querySelector('#status')
 const syntax = document.querySelector('.syntax pre')
@@ -22,7 +28,6 @@ const lineNumbers = document.querySelector('#line-numbers')
 const preview = document.querySelector('iframe')
 const server = httpFrame(preview)
 const serverHome = document.querySelector('#server-home')
-const bundleButton = document.querySelector('#bundle')
 const execute = createRuntime({
   commandTimeout: 120000,
   fetchOrigins,
@@ -69,12 +74,13 @@ function prompt() {
 
 function setBusy(value, label) {
   busy = value
+  document.querySelector('#checkpoints').disabled = document.querySelector('#snapshots').disabled = launchButton.disabled = value
   input.disabled = false
   picker.disabled = runExampleButton.disabled = value
   for (const button of document.querySelectorAll('[data-command]')) button.disabled = value
   updateActions()
   status.dataset.state = workerFailed ? 'error' : value ? 'busy' : 'ready'
-  status.lastElementChild.textContent = label ?? (value ? 'Running' : 'Worker ready')
+  status.lastElementChild.textContent = label ?? (value ? 'Running' : 'Ready')
 }
 
 function fileType(name) {
@@ -128,7 +134,7 @@ function selectFile(name) {
   if (name !== undefined && !fileList.includes(name)) return
   const changed = active !== name
   active = name
-  if (changed) {
+  if (changed && !temporary) {
     try { sessionStorage.setItem('active-file', name ?? '') } catch {}
   }
   explorer.select(name, changed)
@@ -177,7 +183,7 @@ async function syncEdits() {
 
 editor.addEventListener('input', () => {
   dirty.set(active, editor.value)
-  if (active === 'package.json') updateActions()
+  if (active === 'package.json') { listScripts(); updateActions() }
   save([[active, editor.value]])
   if (execute.watching()) {
     clearTimeout(watchTimer)
@@ -186,12 +192,6 @@ editor.addEventListener('input', () => {
   paintEditor()
 })
 editor.addEventListener('scroll', syncScroll)
-editor.addEventListener('keydown', event => {
-  if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return
-  event.preventDefault()
-  if (event.shiftKey || active?.endsWith('.jsx')) bundleButton.click()
-  else runButton.click()
-})
 function print(text, style) {
   if (!text) return
   const line = document.createElement('div')
@@ -243,6 +243,7 @@ function syncFiles(next, sources = {}) {
     if (content !== saved) changes.push([name, content])
   }
   save(changes)
+  listScripts()
   listFiles()
 }
 
@@ -282,8 +283,7 @@ async function send(command, change) {
     server.open(data.previewURL)
     serverHome.hidden = false
     preview.hidden = false
-    const link = server.controls.origins.querySelector('[aria-current]')
-    showPreviewPanel(link && ':' + link.dataset.port)
+    showPreviewPanel()
     document.querySelector('#build-stats').textContent = ''
   }
   if (!change) print(data.text, data.failed ? 'error' : '')
@@ -332,7 +332,7 @@ async function runExample() {
     save([[example.file, example.source]])
     listFiles()
   }
-  const commands = example.commands(files, bins.includes('cds'))
+  const commands = example.commands(files, bins)
   if (cwd !== '/home') commands.unshift('cd /home')
   if (await run(...commands)) selectFile(example.file)
 }
@@ -368,35 +368,74 @@ function updateActions() {
   stop.hidden = !running && !serverPid()
   stop.textContent = running ? 'Stop' : 'Stop server'
   stop.setAttribute('aria-label', stop.textContent)
-  const script = active && editable(active) && /\.(js|jsx|mjs|cjs)$/.test(active)
-  bundleButton.disabled = busy || !script
-  menuRun.disabled = runButton.disabled = bundleButton.disabled || active.endsWith('.jsx')
-  const start = hasStartScript()
-  runApp.disabled = busy || (!start && bundleButton.disabled)
-  runApp.title = start ? 'npm start' : active?.endsWith('.jsx') ? 'Bundle and preview' : 'Run selected file'
 }
 
-function hasStartScript() {
-  try { return Boolean(JSON.parse(dirty.get('package.json') ?? files['package.json']).scripts?.start) }
-  catch { return false }
+function manifest(source = dirty.get('package.json') ?? files['package.json']) {
+  try { return JSON.parse(source) ?? {} }
+  catch { return {} }
 }
 
-menuRun.onclick = () => runFile('node')
-runApp.onclick = () => {
-  if (hasStartScript()) run(cwd === '/home' ? 'npm start' : 'cd /home && npm start')
-  else runFile(active.endsWith('.jsx') ? 'rolldown' : 'node')
+function installPrefix(pkg, locked) {
+  if (!Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).length) return ''
+  return locked ? 'npm ci && ' : 'npm install && '
 }
 
-function runFile(program) {
-  const path = '/home/' + active
-  run(program + ' "' + path.replace(/[\\"$]/g, '\\$&') + '"')
+function quote(value) {
+  return '"' + value.replace(/[\\"$]/g, '\\$&') + '"'
 }
 
-runButton.addEventListener('click', () => runFile('node'))
-bundleButton.addEventListener('click', () => runFile('rolldown'))
+// A fresh copy has no node_modules. Only suggest a standalone command when
+// the terminal doesn't already offer the project's scripts.
+function projectDefaults(sources, selected) {
+  const pkg = manifest(sources.get('package.json') ?? '')
+  const main = typeof pkg.main === 'string' ? pkg.main.replace(/^\.\//, '') : undefined
+  const script = name => /\.[cm]?jsx?$/.test(name)
+  const entry = [selected, main, 'index.js'].find(name => sources.has(name) && script(name))
+    ?? [...sources.keys()].find(script)
+  const active = entry ?? (sources.has('package.json') ? 'package.json' : sources.keys().next().value)
+  const install = installPrefix(pkg, sources.has('package-lock.json'))
+  const scripts = pkg.scripts ?? {}
+  if (scripts.start) return { active, command: install + 'npm start', scripted: true }
+  if (scripts.dev) return { active, command: install + 'npm run dev', scripted: true }
+  if (!entry && scripts.test) return { active, command: install + 'npm test', scripted: true }
+  const program = entry?.endsWith('.jsx') ? 'rolldown' : 'node'
+  return { active, command: entry ? install + program + ' ' + quote('./' + entry) : 'ls' }
+}
+
+function npmRun(name) {
+  const arg = /^[a-zA-Z0-9_][\w:.-]*$/.test(name) ? name : quote(name)
+  return 'npm run ' + (name.startsWith('-') ? '-- ' : '') + arg
+}
+
+function runFromRoot(command) {
+  run(cwd === '/home' ? command : 'cd /home && ' + command)
+}
+
+function listScripts() {
+  const pkg = manifest()
+  const scripts = document.querySelector('#scripts')
+  scripts.replaceChildren()
+  const install = installPrefix(pkg, Object.hasOwn(files, 'package-lock.json'))
+  const needsInstall = install && !Object.keys(files).some(name => name.startsWith('node_modules/'))
+  for (const [name, script] of Object.entries(pkg.scripts ?? {})) {
+    if (typeof script !== 'string') continue
+    const button = document.createElement('button')
+    const description = document.createElement('span')
+    const command = npmRun(name)
+    button.textContent = command
+    button.dataset.command = needsInstall ? install + command : command
+    button.title = button.dataset.command
+    button.disabled = busy
+    button.onclick = () => runFromRoot(button.dataset.command)
+    description.textContent = script
+    scripts.append(button, description)
+  }
+}
+
 runExampleButton.addEventListener('click', runExample)
 for (const { id, label } of examples) picker.append(new Option(label, id))
 picker.addEventListener('change', selectExample)
+picker.selectedIndex = 0
 selectExample()
 
 const resetButton = document.querySelector('#reset-playground')
@@ -417,6 +456,7 @@ resetDialog.querySelector('form').onsubmit = async event => {
   for (const button of buttons) button.disabled = true
   try {
     await resetProject?.()
+    if (temporary) return location.reload()
     try { sessionStorage.removeItem('active-file') } catch {}
     try { localStorage.removeItem('explorer-folders') } catch {}
     // Reload also tears down the workers, previews and terminal history.
@@ -427,11 +467,77 @@ resetDialog.querySelector('form').onsubmit = async event => {
     for (const button of buttons) button.disabled = false
   }
 }
+projectDialog(() => {
+  const sources = new Map(Object.entries(files).filter(([name]) => !dependency(name)))
+  for (const [name, content] of dirty) sources.set(name, content)
+  return { files: sources, active, command: projectCommand.value || projectDefaults(sources, active).command }
+})
+
+document.querySelector('#open-github').onclick = () => document.querySelector('#github-dialog').showModal()
+const githubInput = document.querySelector('#github-url')
+const githubLink = document.querySelector('#github-link')
+githubInput.oninput = () => {
+  const hint = document.querySelector('#github-hint')
+  githubLink.removeAttribute('href')
+  hint.textContent = ''
+  if (!githubInput.value.trim()) return
+  try {
+    githubLink.href = projectURL(githubParams(githubInput.value))
+  } catch (error) {
+    hint.textContent = error.message
+  }
+}
+githubInput.onkeydown = event => {
+  if (event.key !== 'Enter') return
+  event.preventDefault()
+  if (githubLink.hasAttribute('href')) githubLink.click()
+}
+
+launchButton.onclick = () => {
+  const command = projectCommand.value.trim()
+  if (command) runFromRoot(command)
+}
+
+window.addEventListener('hashchange', () => {
+  if (temporary || location.hash.startsWith('#project')) location.reload()
+})
 start()
 
 async function start() {
   setBusy(true, 'Starting')
-  try {
+  if (temporary) {
+    saveStatus.hidden = true
+    try {
+      let project
+      if (github) {
+        setBusy(true, 'Loading GitHub…')
+        project = await importGithub(params, (done, total) => {
+          status.lastElementChild.textContent = 'Loading ' + done + '/' + total
+        })
+      } else if (params.has('checkpoint') && !params.has('embed')) {
+        project = await checkpoints('get', params.get('checkpoint'))
+      } else project = await readHash(location.hash)
+      if (!project) throw Error('Missing checkpoint')
+      dirty = project.files
+      files = Object.fromEntries(dirty)
+      const defaults = projectDefaults(dirty, project.active)
+      active = project.active ?? defaults.active
+      document.querySelector('#temporary').hidden = false
+      const command = project.command ?? defaults.command
+      shared.hidden = defaults.scripted && command === defaults.command && !params.has('command')
+      if (!shared.hidden) projectCommand.value = command
+      if (project.name) document.querySelector('h1').textContent = document.title = project.name
+      resetDialog.querySelector('#reset-description').textContent = 'Discard edits in this tab and reopen the original copy?'
+    } catch (error) {
+      execute.dispose()
+      document.body.textContent = github ? 'GitHub import failed. ' + error.message + ' ' : 'This project link is invalid, too large or unavailable in this browser. '
+      const home = document.createElement('a')
+      home.href = '/'
+      home.textContent = 'Open playground'
+      document.body.append(home)
+      return
+    }
+  } else try {
     const project = await openProject(starterFiles, saveStatus)
     dirty = project.files
     files = Object.fromEntries(dirty)
@@ -442,17 +548,13 @@ async function start() {
     saveStatus.textContent = 'Storage unavailable · Changes last until reload'
   }
   resetButton.disabled = false
-  try { active = sessionStorage.getItem('active-file') } catch {}
+  if (!temporary) try { active = sessionStorage.getItem('active-file') } catch {}
   busy = false
   await run('')
+  if (temporary) openEditor()
   if (!compact.matches && document.activeElement === document.body) input.focus()
-  let pkg
-  try { pkg = JSON.parse(files['package.json']) } catch {}
   document.querySelector('[data-command="code src"]').parentElement.hidden = !fileList.some(name => name.startsWith('src/'))
-  document.querySelector('[data-command="npm start"]').parentElement.hidden = !pkg?.scripts?.start
-  if (Object.keys({ ...pkg?.dependencies, ...pkg?.devDependencies }).length) {
-    print('Run npm install to restore dependencies.')
-  }
+  if (!temporary && installPrefix(manifest())) print('Run npm install to restore dependencies.')
 }
 
 function serverPid() {

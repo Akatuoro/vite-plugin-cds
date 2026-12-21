@@ -6,9 +6,9 @@ const READY = 0, REVISION = 1, LENGTH = 2, TYPE = 3
 const headerBytes = 4 * Int32Array.BYTES_PER_ELEMENT
 const JSON_DATA = 1, TEXT = 2, BINARY = 3, ERROR = 4
 
-export function serveFilesystem(mounts, changed) {
+export function serveFilesystem(mounts, changed, compileRequire) {
   const clients = new Map()
-  fs.onChange = (revision, file, target, event) => {
+  fs.onChange = (revision, file, target, event, resolved) => {
     for (const { state, port, isolated, subscribed } of clients.values()) {
       if (isolated) port.postMessage({ revision })
       else Atomics.store(state, REVISION, revision)
@@ -17,7 +17,7 @@ export function serveFilesystem(mounts, changed) {
         if (target) port.postMessage({ file: target, event })
       }
     }
-    changed(file, target)
+    changed(resolved ?? file, event)
   }
   const encoder = new TextEncoder()
   return (pid, port, isolated = false) => {
@@ -34,7 +34,7 @@ export function serveFilesystem(mounts, changed) {
     clients.set(pid, client)
     // A null request fetches the next chunk without repeating the operation.
     let remaining
-    port.onmessage = ({ data }) => {
+    port.onmessage = async ({ data }) => {
       if (!isolated && typeof data?.subscribe === 'boolean') {
         client.subscribed = data.subscribe
         return
@@ -46,7 +46,10 @@ export function serveFilesystem(mounts, changed) {
             if (root !== '/home' || !(cacheable.has(name) || name === 'accessSync' || name === 'readdirSync') ||
                 !Array.isArray(args) || !/^\/home(?:\/|$)/.test(args[0])) throw Error('Expected a project read')
           }
-          const value = fs.invoke(...data)
+          // A synchronous require can reuse this process's chunked reply buffer.
+          const value = !isolated && data.compileRequire
+            ? await compileRequire(data.compileRequire)
+            : fs.invoke(...data)
           if (ArrayBuffer.isView(value)) {
             state[TYPE] = BINARY
             remaining = new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
@@ -95,8 +98,8 @@ export async function connectFilesystem(port) {
     }
   }
 
-  function request(root, name, args) {
-    receive([root, name, args])
+  function request(message) {
+    receive(message)
     const length = state[LENGTH], type = state[TYPE]
     const data = new Uint8Array(length)
     for (let offset = 0; offset < length; offset += bytes.length) {
@@ -115,7 +118,7 @@ export async function connectFilesystem(port) {
   let revision = remote.revision, cachedBytes = 0
   function invoke(root, name, args) {
     if (!cacheable.has(name)) {
-      const value = request(root, name, args)
+      const value = request([root, name, args])
       return name === 'readdirSync' && args[1]?.withFileTypes ? value.map(stats) : value
     }
     // Bound the cache even when a server only reads and the revision stays fixed.
@@ -127,7 +130,7 @@ export async function connectFilesystem(port) {
     const key = name + JSON.stringify(args)
     let value = cache.get(key)
     if (!cache.has(key)) {
-      value = request(root, name, args)
+      value = request([root, name, args])
       const size = typeof value === 'string' ? value.length * 2 : value?.byteLength ?? 0
       if (size > bytes.length) return value
       cachedBytes += size
@@ -137,5 +140,5 @@ export async function connectFilesystem(port) {
     return value instanceof Uint8Array ? value.slice() : value
   }
 
-  return { remote, mounts }
+  return { remote, mounts, compileRequire: source => request({ compileRequire: source }) }
 }

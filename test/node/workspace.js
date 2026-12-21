@@ -5,10 +5,12 @@ const preview = document.querySelector('.preview-panel')
 const footer = document.querySelector('footer')
 const bar = document.querySelector('.terminal-heading')
 const consoleBody = document.querySelector('.terminal-body')
-const input = footer.querySelector('input')
+const input = footer.querySelector('form input')
 const minimize = document.querySelector('#minimize')
 const restore = document.querySelector('#restore-terminal')
 const terminalLabel = document.querySelector('#toggle')
+const clear = document.querySelector('#clear')
+const openEditorButton = document.querySelector('#open-editor')
 const reopen = document.querySelector('#reopen')
 const collapse = document.querySelector('#collapse')
 export const compact = matchMedia('(max-width: 760px)')
@@ -18,6 +20,7 @@ const heading = document.querySelector('.editor-heading')
 const shade = document.querySelector('#shade')
 let mode = 'normal'
 let showingPreview = false
+let hasPreview = false
 
 export function scrollOutput() {
   consoleBody.scrollTop = consoleBody.scrollHeight
@@ -39,7 +42,9 @@ function layout(next = mode) {
   document.querySelector('#empty').hidden = !empty
   footer.classList.toggle('full', main.hidden)
   if (mini && document.activeElement === input) input.blur()
-  consoleBody.hidden = minimize.hidden = mini
+  consoleBody.hidden = minimize.hidden = clear.hidden = mini
+  openEditorButton.hidden = !main.hidden && !editor.hidden && !(compact.matches && showingPreview)
+  reopen.hidden = !hasPreview || (!main.hidden && !preview.hidden && (!compact.matches || showingPreview))
   restore.hidden = !mini
   terminalLabel.title = mode !== 'normal' || (empty && compact.matches)
     ? 'Restore terminal' : empty ? 'Focus terminal' : 'Maximize terminal'
@@ -83,7 +88,10 @@ document.addEventListener('keydown', event => {
 })
 
 document.querySelector('#menu-files').onclick = () => setCollapsed(false)
-document.querySelector('#menu-examples').onclick = () => document.querySelector('#examples').showPopover()
+openEditorButton.onclick = openEditor
+document.querySelector('#project-menu').addEventListener('beforetoggle', event => {
+  if (event.newState === 'open') document.querySelector('#examples').open = false
+})
 document.querySelector('#menu-terminal').onclick = () => layout('max')
 document.querySelector('#current-file').onclick = () => {
   editor.hidden = false
@@ -145,17 +153,16 @@ export function openEditor() {
   layout(compact.matches && mode === 'min' ? 'min' : 'normal')
 }
 
-export function showPreviewPanel(label) {
-  reopen.textContent = label || 'Preview'
-  reopen.hidden = preview.hidden = false
-  showingPreview = true
+export function showPreviewPanel() {
+  preview.hidden = false
+  hasPreview = showingPreview = true
   if (compact.matches) setCollapsed(true)
   layout(compact.matches ? 'min' : 'normal')
 }
 
 export function removePreview() {
-  showingPreview = false
-  reopen.hidden = preview.hidden = true
+  hasPreview = showingPreview = false
+  preview.hidden = true
   if (compact.matches && mode === 'min') return layout('normal')
   layout()
 }
@@ -173,7 +180,7 @@ document.querySelector('#close-preview').onclick = () => {
   layout()
   if (!compact.matches) input.focus()
 }
-reopen.onclick = () => showPreviewPanel(reopen.textContent)
+reopen.onclick = showPreviewPanel
 minimize.onclick = () => layout('min')
 restore.onclick = terminalLabel.onclick = toggle
 document.querySelector('#restore').onclick = toggle
@@ -236,7 +243,7 @@ bar.onpointerdown = event => {
   bar.onlostpointercapture = () => { bar.onpointermove = null }
 }
 consoleBody.onclick = event => {
-  if (!event.target.closest('button') && !getSelection().toString()) input.focus()
+  if (!event.target.closest('button, input') && !getSelection().toString()) input.focus()
 }
 for (const menu of document.querySelectorAll('[popover]')) {
   menu.onclick = event => { if (event.target.closest('button')) menu.hidePopover() }

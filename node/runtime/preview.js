@@ -22,7 +22,6 @@ function reserve(binding, lifetime) {
 // rediscover its owner without keeping the worker alive or modifying app HTML.
 function bootstrap({ origin, frame, closed, clients, owner }, serve, registry) {
   const ready = Promise.withResolvers()
-  const timer = setTimeout(() => ready.reject(Error('Preview worker unavailable at ' + origin)), 10000)
   closed.promise.then(() => ready.resolve())
   frame.hidden = true
   frame.src = origin + '/__preview.html'
@@ -46,26 +45,28 @@ function bootstrap({ origin, frame, closed, clients, owner }, serve, registry) {
     frame.contentWindow.postMessage('preview-connect', origin, [port2])
   }
   document.body.append(frame)
-  return ready.promise.finally(() => clearTimeout(timer))
+  return ready.promise
 }
 
 export function previewBridge(registry, { origins, dialog, signOut }) {
   const listeners = new Map()
+  const events = new AbortController()
+  const { signal } = events
   let editorWorker
 
   const form = dialog?.querySelector('form')
   function updateSignOut() {
     if (signOut) signOut.hidden = ![...listeners.values()].some(listener => listener.authorization)
   }
-  if (signOut) signOut.onclick = () => {
+  signOut?.addEventListener('click', () => {
     for (const listener of listeners.values()) listener.authorization = undefined
     updateSignOut()
-  }
-  dialog?.querySelector('button[type=button]').addEventListener('click', () => dialog.close('cancel'))
+  }, { signal })
+  dialog?.querySelector('button[type=button]').addEventListener('click', () => dialog.close('cancel'), { signal })
 
   function signIn(listener) {
     if (listener.pendingLogin) return listener.pendingLogin
-    if (dialog.open) return
+    if (dialog.open || listeners.get(listener.token) !== listener) return
     const login = Promise.withResolvers()
     listener.pendingLogin = login.promise
     dialog.querySelector('strong').textContent = listener.port
@@ -73,11 +74,15 @@ export function previewBridge(registry, { origins, dialog, signOut }) {
     const title = document.title
     document.title = 'Sign in · ' + listener.origin
     const timer = setTimeout(() => dialog.close('cancel'), 120000)
-    listener.cancelLogin = () => dialog.close('cancel')
-    dialog.onclose = () => {
+    listener.cancelLogin = () => {
+      dialog.close('cancel')
+      finish()
+    }
+    function finish() {
+      dialog.removeEventListener('close', finish)
       clearTimeout(timer)
       document.title = title
-      if (dialog.returnValue === 'login' && listeners.has(listener.token)) {
+      if (dialog.returnValue === 'login' && listeners.get(listener.token) === listener) {
         const bytes = new TextEncoder().encode(form.elements.username.value + ':' + form.elements.password.value)
         listener.authorization = 'Basic ' + btoa(String.fromCharCode(...bytes))
       }
@@ -86,6 +91,7 @@ export function previewBridge(registry, { origins, dialog, signOut }) {
       updateSignOut()
       login.resolve(listener.authorization)
     }
+    dialog.addEventListener('close', finish)
     dialog.showModal()
     return login.promise
   }
@@ -135,15 +141,26 @@ export function previewBridge(registry, { origins, dialog, signOut }) {
 
   navigator.serviceWorker?.addEventListener('message', ({ data, ports: [reply] }) => {
     if (data?.type === 'preview-request' && reply) serve(data, reply)
-  })
+  }, { signal })
 
   async function start(listener) {
     if (!navigator.serviceWorker || !navigator.locks) throw Error('Preview requires service workers and Web Locks')
     editorWorker ??= navigator.serviceWorker.register('/preview-sw.js').then(() => navigator.serviceWorker.ready)
-    listener.origin = await reserve(listener, listener.closed.promise)
-    if (!listeners.has(listener.token)) return
-    await Promise.all([editorWorker, bootstrap(listener, serve, registry)])
-    if (!listeners.has(listener.token)) return
+      .catch(error => { editorWorker = undefined; throw error })
+    const closed = listener.closed.promise
+    const deadline = Promise.withResolvers()
+    const timer = setTimeout(() => deadline.reject(Error('Preview worker unavailable on port ' + listener.port)), 10000)
+    try {
+      const reserved = reserve(listener, closed).then(origin => {
+        if (listeners.get(listener.token) !== listener) return
+        listener.origin = origin
+        return bootstrap(listener, serve, registry)
+      })
+      await Promise.race([Promise.all([editorWorker, reserved]), closed, deadline.promise])
+    } finally {
+      clearTimeout(timer)
+    }
+    if (listeners.get(listener.token) !== listener) return
     const link = listener.link
     link.dataset.port = listener.port
     link.dataset.pid = listener.owner.pid
@@ -156,17 +173,23 @@ export function previewBridge(registry, { origins, dialog, signOut }) {
     return link.href
   }
 
+  function close(listener) {
+    if (listeners.get(listener.token) !== listener) return
+    listeners.delete(listener.token)
+    listener.cancelLogin?.()
+    updateSignOut()
+    for (const client of listener.clients) client.close()
+    listener.frame.remove()
+    listener.link.remove()
+    listener.closed.resolve()
+  }
+
   function sync() {
+    if (signal.aborted) return
     const bindings = registry.bindings().filter(binding => !binding.tcp)
     for (const [token, listener] of listeners) {
       if (bindings.some(binding => binding.token === token)) continue
-      listeners.delete(token)
-      listener.cancelLogin?.()
-      updateSignOut()
-      for (const client of listener.clients) client.close()
-      listener.frame.remove()
-      listener.link.remove()
-      listener.closed.resolve()
+      close(listener)
     }
     for (const binding of bindings) {
       if (listeners.has(binding.token)) continue
@@ -174,12 +197,19 @@ export function previewBridge(registry, { origins, dialog, signOut }) {
         frame: document.createElement('iframe'), link: document.createElement('a') }
       listeners.set(binding.token, listener)
       listener.ready = start(listener)
-      listener.ready.catch(error => console.warn(error.message))
+      listener.ready.catch(error => {
+        close(listener)
+        console.warn(error.message)
+      })
     }
   }
 
   return {
     sync,
+    dispose() {
+      events.abort()
+      for (const listener of listeners.values()) close(listener)
+    },
     notify(owner, event) {
       for (const listener of listeners.values()) {
         if (listener.owner === owner) for (const client of listener.clients) client.postMessage(event)

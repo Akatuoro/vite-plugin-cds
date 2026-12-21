@@ -38,20 +38,44 @@
 </head>
 <body>
   <header class="topbar">
-    <button popovertarget="examples">Examples ⌄</button>
+    <button popovertarget="project-menu">
+      Project
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 5.5 5 5 5-5"/></svg>
+    </button>
     <h1>playground</h1>
     <button class="phone" id="current-file" title="Show code"><span id="current-type"></span><span id="current-name">playground</span></button>
-    <button class="phone" id="run-app" aria-label="Run app" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5 13 8 4 13.5Z"/></svg></button>
     <span id="save-status" aria-live="polite">Opening project…</span>
     <span id="status" role="status"><i></i><span>Starting</span></span>
   </header>
-  <div id="examples" popover>
-    <label for="example">Example</label>
-    <select id="example"></select>
-    <p id="example-description"></p>
-    <button id="run-example" class="primary" disabled>Run example</button>
+  <div id="project-menu" popover>
+    <button id="open-editor">Open editor</button>
+    <hr>
+    <details id="examples">
+      <summary>Examples</summary>
+      <select id="example" aria-label="Example" size="3"></select>
+      <p id="example-description"></p>
+      <button id="run-example" class="primary" disabled>Run example</button>
+    </details>
+    <button id="open-github">Open from GitHub…</button>
+    <hr>
+    <button id="snapshots" disabled>Share…</button>
+    <button id="checkpoints" disabled>Checkpoints…</button>
+    <hr>
+    <button id="reset-playground" disabled>Reset playground…</button>
   </div>
-  <button class="phone" id="shade" hidden aria-label="Dismiss explorer"></button>
+  <dialog id="github-dialog" aria-labelledby="github-title">
+    <form method="dialog">
+      <h2 id="github-title">Open from GitHub</h2>
+      <label for="github-url">Public repository, folder or Gist URL</label>
+      <input id="github-url" type="url" placeholder="https://github.com/owner/repo" spellcheck="false" autofocus>
+      <p id="github-hint" role="alert"></p>
+      <div>
+        <button formnovalidate>Cancel</button>
+        <a id="github-link" target="_blank" rel="noopener">Open project in new tab ↗</a>
+      </div>
+    </form>
+  </dialog>
+  <button class="phone" id="shade" hidden aria-label="Dismiss explorer" title="Dismiss explorer"></button>
   <main hidden>
     <div id="empty" hidden><button data-command="code .">Open project</button><button id="restore">Show terminal</button></div>
     <nav aria-label="File explorer" hidden>
@@ -62,7 +86,7 @@
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 2h9v9"/><rect x="2" y="5" width="9" height="9" rx="1"/><path d="M4 9.5h5"/></svg>
         </button>
         <button id="new-file" aria-label="New file" title="New file" disabled>+</button>
-        <button class="phone" id="close-drawer" aria-label="Close explorer">×</button>
+        <button class="phone" id="close-drawer" aria-label="Close explorer" title="Close explorer">×</button>
       </div>
       <div id="files"><div id="project-files"></div></div>
       <p id="file-error" role="alert"></p>
@@ -73,21 +97,16 @@
         <div class="editor-tab"><span id="file-type" aria-hidden="true">JS</span><h2 id="filename">index.js</h2></div>
         <div class="file-actions">
           <span id="editor-mode"></span>
-          <button id="run" aria-label="Run Node" title="Run Node" disabled>▷</button>
-          <button popovertarget="actions" aria-label="File actions">•••</button>
+          <button popovertarget="actions" aria-label="File actions" title="File actions">•••</button>
           <div id="actions" popover>
             <button class="phone" id="menu-files">Open explorer</button>
-            <button class="phone" id="menu-run">Run selected file</button>
-            <button id="bundle" disabled>Bundle &amp; preview</button>
             <button id="find-file">Find file…</button>
+            <hr>
             <button id="rename-file" disabled>Rename</button>
             <button id="delete-file" disabled>Delete</button>
-            <button class="phone" id="menu-examples">Examples</button>
             <button class="phone" id="menu-terminal">Show full terminal</button>
-            <hr>
-            <button id="reset-playground" disabled>Reset playground…</button>
           </div>
-          <button id="close-editor" aria-label="Close editor">×</button>
+          <button id="close-editor" aria-label="Close editor" title="Close editor">×</button>
         </div>
       </div>
       <div class="phone" id="breadcrumb"></div>
@@ -104,9 +123,11 @@
         <h2>Preview</h2>
         <div id="origins" aria-label="Server origins" aria-live="polite"></div>
         <button id="sign-out" type="button" hidden>Sign out</button>
-        <button id="server-home" type="button" hidden aria-label="Server home" title="Server home">↻</button>
+        <button id="server-home" type="button" hidden aria-label="Server home" title="Server home">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 7 8 2l6 5v7H10V9H6v5H2Z"/></svg>
+        </button>
         <span id="build-stats" aria-live="polite"></span>
-        <button id="close-preview" aria-label="Close preview">×</button>
+        <button id="close-preview" aria-label="Close preview" title="Close preview">×</button>
       </div>
       <div class="preview-body">
         <iframe title="Preview" sandbox="allow-scripts" hidden></iframe>
@@ -117,10 +138,10 @@
     <div class="panel-heading terminal-heading">
       <div class="phone" id="grip" aria-hidden="true"></div>
       <button id="toggle"><span aria-hidden="true">❯_</span> Terminal</button>
-      <button id="reopen" hidden>Preview</button>
+      <button id="reopen" hidden>Show preview</button>
       <button id="stop" type="button" title="Stop (Ctrl+C)" hidden>Stop</button>
       <button id="clear" title="Clear output" aria-label="Clear"><span>Clear</span><svg class="phone" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h12M2 8h6M2 13h5m3-5 5 5m0-5-5 5"/></svg></button>
-      <button id="minimize" aria-label="Minimize console" title="Minimize">−</button>
+      <button id="minimize" aria-label="Minimize terminal" title="Minimize terminal">−</button>
       <button id="restore-terminal" aria-label="Restore terminal" title="Restore terminal" hidden>
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 10 5-5 5 5"/></svg>
       </button>
@@ -128,14 +149,19 @@
     <div class="terminal-body">
       <div id="welcome">
         <h2><img src="/playground/node.svg" alt="" width="34" height="34">Node Playground</h2>
+        <p id="temporary" hidden>Temporary copy · Review before running</p>
         <div><button data-command="code .">code .</button> Open the editor
           <div class="hint"><button data-command="code src">code src</button> Open a folder</div>
-          <div class="hint"><button data-command="npm start">npm start</button> Start the app</div>
+          <div class="hint" id="scripts"></div>
           <button data-command="help">help</button> List commands
         </div>
+        <section id="shared" hidden>
+          <input aria-label="Project command" spellcheck="false" maxlength="2048">
+          <button disabled>Run project</button>
+        </section>
       </div>
       <div role="log" tabindex="0" aria-label="Command output"></div>
-      <form><span id="prompt" aria-hidden="true">~/ $</span><input aria-label="Terminal" autocorrect="off" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" disabled><button type="submit" class="phone" aria-label="Submit command"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M14 3v7H2m4-4-4 4 4 4"/></svg></button></form>
+      <form><span id="prompt" aria-hidden="true">~/ $</span><input aria-label="Terminal" autocorrect="off" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" disabled><button type="submit" class="phone" aria-label="Submit command" title="Submit command"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M14 3v7H2m4-4-4 4 4 4"/></svg></button></form>
     </div>
   </footer>
   <div id="tree-menu" popover>
@@ -146,6 +172,34 @@
     <button data-action="terminal">Open in terminal</button>
     <button data-action="delete">Delete</button>
   </div>
+  <dialog id="projects" aria-label="Project snapshots">
+    <form method="dialog">
+      <div class="tabs">
+        <button type="button" id="share-tab">Share</button>
+        <button type="button" id="history-tab">Checkpoints</button>
+        <button aria-label="Close snapshots" title="Close snapshots">×</button>
+      </div>
+      <label>Run command from /home<input id="launch" maxlength="2048" spellcheck="false" autocomplete="off"></label>
+      <section id="sharing">
+        <p>Anyone with the link can read the command and selected files. Check for secrets before sharing.</p>
+        <details><summary></summary><section id="included"></section></details>
+        <div><button type="button" id="embed">Create embed</button><button type="button" class="primary" id="link">Create link</button></div>
+        <label hidden>Share result<input readonly id="result"></label>
+        <button type="button" id="copy" hidden>Copy</button>
+      </section>
+      <section id="timeline" hidden>
+        <p>Save all project files in this browser. Open a copy to experiment in a new tab without changing the original.</p>
+        <div><input id="checkpoint-name" aria-label="Checkpoint name" placeholder="Checkpoint name" maxlength="80"><button type="button" class="primary" id="save-point">Save checkpoint</button></div>
+        <section id="compare" hidden>
+          <div><select aria-label="Base checkpoint"></select><span>vs</span><select aria-label="Compare with"></select></div>
+          <div><a target="_blank" rel="noopener">Open copy ↗</a><button type="button" id="remove-point">Delete checkpoint</button></div>
+          <select id="changes" aria-label="File differences"></select>
+          <div id="versions"><pre></pre><pre></pre></div>
+        </section>
+      </section>
+      <p role="alert"></p>
+    </form>
+  </dialog>
   <dialog id="finder" aria-label="Quick open">
     <input aria-label="Find file" placeholder="Find file by name or path…" autocomplete="off" spellcheck="false">
     <div id="matches"></div>
@@ -175,7 +229,16 @@
     </form>
   </dialog>
   <script type="module">
-    if (!previewHosts.preview && location.origin === previewHosts.editor.origin) import('/main.js')
+    if (!previewHosts.preview && location.origin === previewHosts.editor.origin) {
+      if (self !== top && !crossOriginIsolated) {
+        const link = document.createElement('a')
+        link.href = location.href
+        link.target = '_blank'
+        link.rel = 'noopener'
+        link.textContent = 'Open project in a new tab to run it'
+        document.body.replaceChildren(link)
+      } else import('/main.js')
+    }
   </script>
 </body>
 </html>

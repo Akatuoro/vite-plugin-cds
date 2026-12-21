@@ -22,6 +22,8 @@ The list replaces the default. Use `[]` to omit all packages. Additional package
 
 All bundled commands run in the same opaque Node sandbox as project scripts. They are mounted read-only under `/opt/bin`, after `/usr/local/bin` and `/bin` on the default `PATH`. Existing package objects with a `name` still work. The old `trusted` flag has no effect.
 
+Express resolves from installed dependencies. Run `npm install express` in projects that use it directly.
+
 ### External fetch
 
 `createRuntime({ fetchOrigins })` accepts an array of exact HTTP or HTTPS origins. The default `[]` blocks external requests. Include the npm registry to enable online installs. For example, a project that also calls an API can use this configuration.
@@ -103,5 +105,9 @@ The `commandTimeout` option sets the foreground process deadline in milliseconds
 Each runner serializes commands and retains its own in-memory filesystem and working directory. Source paths are relative to `/home`. Results include `text`, `failed`, `cwd`, global `bins` and a `files` snapshot. Files that cannot be decoded as UTF-8 retain their bytes. Pass `print` for background output and `onFiles` for snapshots after background writes.
 
 Call `run.interrupt()` to interrupt the current command. This closes its Node sandbox or aborts pending npm downloads. Synchronous work in the runtime worker can finish before it processes the interrupt. Completed filesystem writes remain in place. Use `kill <pid>` for a listening server.
+
+Call `run.dispose()` when you no longer need the runtime. It stops all processes, closes previews and discards the in-memory filesystem. Active, queued and future calls to `run()` and `run.sync()` reject. Repeated disposal is safe.
+
+Preview startup has a separate 10-second deadline. If it times out, the server stays available on the virtual network and the command queue can continue.
 
 The optional third argument to `run` applies a file operation after writing sources and before running the command. Use `{ to }` to create an empty file, `{ from, to }` to rename it or `{ from }` to delete it. Existing destinations are rejected. The [playground](../test/node/README.md) handles browser storage and optional HTTP previews.

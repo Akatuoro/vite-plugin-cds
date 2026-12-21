@@ -57,6 +57,9 @@ button svg { display: block; width: 15px; height: 15px; stroke: currentColor; st
 }
 h1 { font-weight: 500; font-size: 13px }
 .topbar button { justify-self: start }
+[popovertarget="project-menu"] { display: inline-flex; align-items: center; gap: 5px }
+.topbar [popovertarget="project-menu"] svg { width: 12px; height: 12px; flex: none; stroke-width: 1.8 }
+body:has(#project-menu:popover-open) [popovertarget="project-menu"] svg { transform: rotate(180deg) }
 #status { display: flex; align-items: center; gap: 7px; color: var(--muted); justify-self: end; font-size: 11px }
 #status i { width: 7px; height: 7px; background: #e4ba78; border-radius: 50% }
 #status[data-state="ready"] i { background: #80dbc2 }
@@ -86,14 +89,23 @@ h1 { font-weight: 500; font-size: 13px }
   font: 13px var(--sans);
 }
 #actions { top: 80px; right: 12px; top: anchor(bottom, 80px); right: anchor(right, 12px) }
-#actions button { width: 100%; text-align: left }
-#actions hr { border: 0; border-top: 1px solid #404047; margin: 5px 0 }
-#reset-playground, #reset-dialog [role=alert] { color: #ffa9a3 }
+#actions button, #project-menu > button { width: 100%; text-align: left }
+#actions hr, #project-menu hr { border: 0; border-top: 1px solid #404047; margin: 5px 0 }
+#reset-dialog [role=alert] { color: #ffa9a3 }
 #actions button:not(.phone) { display: block }
 #save-status { position: absolute; top: 44px; right: 12px; z-index: 2; background: var(--panel); color: var(--muted); padding: 4px 8px; font-size: 11px }
-#examples { left: 12px; top: 44px; padding: 16px; width: min(320px,95vw) }
-#examples select { margin-left: 12px; padding: 4px }
-#examples p { margin: 12px 0; color: var(--muted); line-height: 1.5 }
+#project-menu { left: 12px; top: 44px; width: 224px; max-height: calc(100dvh - 60px); overflow: auto }
+#project-menu > button, #examples summary { padding: 6px 10px; font: inherit; color: var(--text) }
+#project-menu #reset-playground { color: #ffa9a3 }
+#open-editor[hidden] + hr, #actions hr:has(+ [hidden]) { display: none }
+#examples summary { width: 100% }
+#examples summary::before { order: 1; margin-left: auto }
+#examples summary:hover { background: #303035 }
+#examples select { display: block; width: 100%; background: var(--canvas); border: 0; border-radius: 5px }
+#examples option { padding: 6px 10px }
+#examples option:checked { background: var(--selected); color: var(--accent) }
+#examples p { margin: 8px 10px; color: var(--muted); line-height: 1.5 }
+#run-example { margin: 0 10px 8px }
 main { flex: 1; display: flex; min-height: 0; position: relative; background: var(--panel) }
 #empty { margin: auto }
 section, nav { display: flex; flex-direction: column; min-width: 0; min-height: 0 }
@@ -174,7 +186,6 @@ details[open] > summary::before { transform: rotate(45deg) translateY(-2px) }
 .editor-tab { display: flex; gap: 9px; align-items: center; min-width: 0; flex: 1; padding-left: 8px }
 #file-type { color: #ffcf82 }
 .file-actions { display: flex; align-items: center }
-#run { font-size: 16px; color: var(--accent) }
 #editor-mode, #build-stats { color: var(--muted); font: 11px var(--mono); white-space: nowrap }
 .editor-body { position: relative; flex: 1; min-height: 0; display: flex }
 #line-numbers, textarea, .syntax pre {
@@ -220,7 +231,6 @@ textarea::selection { background: #a17bff55 }
 .preview-heading h2 { flex: 1; padding-left: 7px }
 #origins:empty { display: none }
 .preview-heading:has(#origins a) h2 { display: none }
-#server-home { order: -1; font-size: 16px }
 #origins { flex: 1; display: flex; gap: 12px; overflow: auto; scrollbar-width: thin }
 #origins a { color: var(--muted); font: 12px/1.7 var(--mono); white-space: nowrap; text-decoration: none }
 #origins a:hover { text-decoration: underline }
@@ -236,8 +246,10 @@ footer:not(.full):has(.terminal-body:not([hidden])) { height: clamp(106px, var(-
 footer:not(.full) .terminal-heading { border-top: 1px solid #38373d; cursor: ns-resize }
 #toggle { color: #d4d3db }
 #toggle span { margin-right: 5px }
+#server-home { order: -1 }
+#server-home svg, #restore-terminal svg, footer form button svg { margin: auto }
 #reopen { color: #8ed8b2 }
-#clear { margin-left: auto }
+#clear, #restore-terminal { margin-left: auto }
 #stop, #delete-file:hover, #file-dialog [role=alert] { color: #ffa9a3 }
 .terminal-body { flex: 1; overflow: auto; padding: 12px 22px; font: 14px/1.7 var(--mono); cursor: text }
 #welcome { margin: 12px 0 24px }
@@ -277,7 +289,7 @@ dialog .danger:hover { background: #ffc0bc }
   }
   .phone { display: block }
   .topbar { display: flex; padding: 0 6px; height: 49px; background: var(--panel) }
-  .topbar > :is(h1,[popovertarget=examples]), #editor-mode, #build-stats, .editor-heading, #run, #close-editor,
+  .topbar > h1, #editor-mode, #build-stats, .editor-heading, #close-editor,
   #status span, #status[data-state=ready], #resize, #clear span { display: none }
   .topbar button, .panel-heading button, #files button, summary, #tree-menu button, #matches button, #welcome button {
     min-height: 44px;
@@ -287,13 +299,12 @@ dialog .danger:hover { background: #ffc0bc }
   #current-file { min-width: 0; display: flex; gap: 9px; align-items: center; flex: 1; padding-left: 5px }
   #current-type { font: 600 11px var(--mono); color: #e8c178 }
   #current-name { overflow: hidden; text-overflow: ellipsis; font: 500 14px var(--sans); color: var(--text) }
-  #run-app { color: var(--accent) }
-  #run-app svg { margin: auto }
   #actions { top: calc(49px + env(safe-area-inset-top)); right: 8px; width: 204px; max-height: 78dvh; overflow: auto }
   #actions button { padding: 0 12px }
   .topbar .file-actions { flex: none }
   #status { position: absolute; right: 6px; top: calc(5px + env(safe-area-inset-top)) }
-  #examples { top: calc(49px + env(safe-area-inset-top)) }
+  #project-menu button { min-height: 44px }
+  #project-menu { top: calc(49px + env(safe-area-inset-top)) }
   #save-status { top: calc(49px + env(safe-area-inset-top)) }
   #shade { position: fixed; inset: 0; width: 100%; background: #0008; z-index: 3; border-radius: 0 }
   nav {
@@ -319,7 +330,6 @@ dialog .danger:hover { background: #ffc0bc }
   main.show-preview .editor-panel, main:not(.show-preview) .preview-panel { display: none }
   .editor-panel:not([hidden]) + .preview-panel { border: 0 }
   #origins { justify-content: safe center }
-  #server-home { font-size: 19px }
   #line-numbers { width: 36px }
   footer { overflow: hidden }
   footer:not(.full) { border-radius: 16px 16px 0 0; box-shadow: 0 -12px var(--panel) }
@@ -331,10 +341,9 @@ dialog .danger:hover { background: #ffc0bc }
   .terminal-heading button { padding-inline: 5px }
   #stop { margin-left: auto; font-size: 0 }
   #stop::before { content: ''; display: inline-block; width: 11px; height: 11px; background: currentColor; border-radius: 2px }
-  #stop:not([hidden]) + #clear { margin-left: 0 }
-  #reopen { font: 12px var(--mono) }
-  #reopen::before { content: ''; display: inline-block; background: currentColor; border-radius: 50%; width: 6px; height: 6px; margin-right: 4px }
-  #clear svg, #restore-terminal svg { margin: auto }
+  #stop:not([hidden]) ~ :is(#clear, #restore-terminal) { margin-left: 0 }
+  #reopen { font-size: 12px }
+  #clear svg { margin: auto }
   .terminal-body { font-size: 13px; padding: 5px 16px 10px; overscroll-behavior: contain }
   .terminal-body input, .inline-edit input { font-size: 16px }
   footer form { align-items: center }
@@ -352,3 +361,34 @@ dialog .danger:hover { background: #ffc0bc }
   .panel-heading button { min-width: 42px }
   #resize { display: none }
 }
+
+.topbar h1 { max-width: 32vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+#temporary { color: var(--muted); font-size: 12px }
+#scripts span { overflow-wrap: anywhere }
+#scripts button { white-space: normal; overflow-wrap: anywhere }
+#shared { display: flex; flex-direction: row; align-items: center; gap: 12px; padding: 6px 12px; background: var(--selected); font-size: 12px; flex-wrap: wrap }
+#shared input { flex: 1 1 140px; padding: 6px; background: var(--canvas); font: 13px var(--mono) }
+#projects { width: min(660px, 94vw); max-width: none; color: var(--text) }
+#projects section { gap: 10px }
+#projects .tabs { justify-content: start; border-bottom: 1px solid var(--line); padding-bottom: 8px }
+#projects .tabs button:last-child { margin-left: auto }
+#projects [aria-pressed=true], #projects a { color: var(--accent); background: var(--selected); border-radius: 6px; padding: 5px 10px }
+#projects a { margin-right: auto; overflow-wrap: anywhere }
+#projects .primary { background: var(--accent) }
+#projects div { align-items: center }
+#projects select { flex: 1; background: var(--canvas); padding: 6px; border: 1px solid var(--line); border-radius: 6px }
+#included { max-height: 25vh; overflow: auto; gap: 2px; overflow-wrap: anywhere }
+#included input { width: auto; margin-right: 8px; accent-color: var(--accent) }
+#projects [role=alert], #remove-point { color: #ffa9a3 }
+#versions pre { margin: 0; align-self: stretch; background: var(--canvas); flex: 1; padding: 8px; max-height: 34vh; font: 12px/1.6 var(--mono); overflow: auto }
+@media (max-width: 760px) {
+  #shared { gap: 4px }
+
+  #projects { padding: 12px }
+}
+#github-dialog { width: 390px }
+#github-dialog div { align-items: center; flex-wrap: wrap }
+#github-dialog label { margin-bottom: -10px }
+#github-link, body > a { color: var(--accent) }
+#github-link:not([href]) { color: var(--muted); opacity: .65 }
+#github-hint { overflow-wrap: anywhere; color: #ffa9a3 }

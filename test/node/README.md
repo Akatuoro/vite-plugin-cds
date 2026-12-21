@@ -13,13 +13,52 @@ docker run --rm -p 127.0.0.1:8080:3001 node-playground
 
 Open [http://localhost:8080](http://localhost:8080). The container listens on `PORT` (default `3001`) and sets the isolation headers. Point the reverse proxy at this port for both the editor and its wildcard preview hosts. See [Static deployment](#static-deployment).
 
+## Run a GitHub repository or Gist
+
+Choose **Project → Open from GitHub…**, paste a public repository, GitHub folder or Gist URL and follow **Open project in new tab**. Copy the new tab's URL to share it. The playground loads a temporary copy. Review the project and click a script in the terminal. For a custom command or a standalone file, click **Run project** in the terminal. The original workspace stays separate.
+
+You can also build links directly on your playground host.
+
+| Source | Link |
+| --- | --- |
+| Default branch | `/?github=OWNER/REPO` |
+| Specific branch, tag or commit | `/?github=OWNER/REPO&ref=REVISION` |
+| Subfolder as project root | `/?github=OWNER/REPO&ref=main&path=examples/server` |
+| Gist | `/?gist=GIST_ID` |
+| Gist revision | `/?gist=GIST_ID&ref=REVISION` |
+| Custom run command | `/?github=OWNER/REPO&command=npm%20ci%20%26%26%20npm%20test` |
+
+URL-encode parameter values. For a branch containing a slash, specify `ref=feature%2Fdemo` directly. Pasted GitHub folder URLs treat the first segment after `tree/` as the ref. A custom command replaces the whole suggestion, including dependency installation. Keep credentials out of URLs.
+
+Reloading fetches the source again. Pin a commit or Gist revision for a stable bug report, or use **Share** to capture your edits. Imports use unauthenticated GitHub requests from the editor, subject to GitHub rate limits. They do not expand network access for project scripts. Imports support up to 500 files and 10 MiB. Choose a smaller folder if needed. Submodules, symbolic links and incomplete GitHub trees are unsupported. The browser runtime's package limitations still apply.
+
+## Share a reproduction
+
+Choose **Project → Share…**, review the files and set the command to run from `/home`. For example, use `npm ci && npm test` to reproduce a failing test with a lockfile. Click **Create link** and **Copy**. Include the expected and actual results in the bug report. Use a publicly reachable playground deployment when sharing outside your machine.
+
+The URL fragment contains gzip-compressed project data, including selected binary files, empty folders and the run command. Anyone with the link can read it. Review files and commands for secrets. Common credential files such as `.env` and `.npmrc` start unchecked. Installed `node_modules` are omitted. Links support up to 2,000 entries, 2 MiB of serialized JSON and 64,000 fragment characters. Some issue trackers and chat clients truncate long URLs.
+
+Recipients can inspect files before running a script or editing a custom command. A link opens a temporary copy. Refreshing discards edits and restarts from the link. Save a checkpoint or generate a new link to keep changes.
+
+## Embed a runnable example
+
+Choose **Project → Share… → Create embed** and copy the iframe markup into your site. The top-level page needs cross-origin isolation too. Use the isolation headers under Static deployment, retain the generated `allow="cross-origin-isolated"` attribute and allow the playground in the parent's frame policy. The editor and preview hosts must allow the trusted parent in their `frame-ancestors` policies. The development configuration permits the local playground origin. If framing succeeds without isolation, the embed offers a link to run in a new tab.
+
+## Checkpoints
+
+Choose **Project → Checkpoints…**. Name a checkpoint and click **Save checkpoint**. Checkpoints include the run command and all project files outside dependencies, even files unchecked for sharing. They remain in IndexedDB for this browser and origin. Resetting the playground leaves checkpoints intact. Use **Delete checkpoint** to remove individual copies.
+
+Select a checkpoint on the left and another checkpoint or the current project on the right. Choose a changed file to compare text side by side. Binary changes show byte counts. **Open copy** opens the left checkpoint in a fresh tab. Edit and save another checkpoint to keep an alternative implementation. Running processes, database state held only in memory, installed packages and terminal output are excluded.
+
 ## Working in the playground
 
 The playground opens in the terminal. New projects include `index.js`, `src/server.js` and `package.json` in `/home`. Edits autosave in this browser and reach the virtual filesystem before the next command.
 
-- Run `code .` or `code src` to open a folder above the terminal. The explorer button collapses the file tree. Use the editor’s **•••** menu for file actions and bundling.
-- Choose **••• → Reset playground…** to restore the starter files and return to the terminal. On desktop, run `code .` first to show the menu. Reset replaces the files shared by tabs in this browser and stops processes in the current tab. Other tabs keep their in-memory copies until reloaded.
-- Run `npm start` in a new project to preview the sample server. Close the preview and click the port in the terminal header to reopen it without restarting the server.
+- Run `code .` or `code src` to open a folder above the terminal. The explorer button collapses the file tree. Use the editor’s **•••** menu for file actions. Choose **Project → Open editor** to return to the editor without running a command.
+- Choose **Project → Reset playground…** to restore the starter files and return to the terminal. Reset replaces the files shared by tabs in this browser and stops processes in the current tab. Other tabs keep their in-memory copies until reloaded.
+- The terminal lists each root `package.json` script as a clickable `npm run` command with the script beside it. With declared dependencies and no installed modules, the shortcut first runs `npm ci` with a lockfile or `npm install` without one. Hover over the shortcut to see the full command.
+- Try [CAP Bookshop](http://playground.localhost:4195/?github=capire/bookshop) on the local dev server. Click **npm run start** and open **vue** in the preview. The watch script requires the CDS CLI. Install it separately if the project does not provide it.
+- Run `npm start` in a new project to preview the sample server. Close the preview and click **Show preview** in the terminal header to reopen it without restarting the server.
 - Swipe left on a file or folder to reveal **Rename** and **Delete**. Swipe right or tap the row to dismiss. Drag the terminal header to resize it. Click **−** to minimize it. Click **Terminal** to maximize or restore it, or use the up arrow on the minimized bar.
 - Install the app from a supporting browser for a standalone window. Where available, enable the window controls overlay to put the playground header in the title bar.
 - Use **+** for a file or right-click a folder or blank space to create a file or folder. Press Enter to save an inline name, or Escape to cancel. Nested names such as `lib/math.js` create missing folders.
@@ -29,10 +68,8 @@ The playground opens in the terminal. New projects include `index.js`, `src/serv
 - Use the arrow keys to navigate, F2 or Enter on macOS to rename, Ctrl/⌘ + B to toggle the explorer, and Ctrl/⌘ + P to find files. Drag the explorer edge to resize it. Folder expansion and width are remembered in this browser.
 - Empty project folders persist across reloads. The explorer expands dependency folders on demand and keeps their contents read-only.
 - **Stop** or Ctrl+C interrupts a running command. When idle, **Stop server** stops the displayed server or the most recent one if no server is selected. Ctrl+C preserves the normal copy shortcut for selected text and clears a pending terminal draft first.
-
-- **Run Node** executes the selected script in a sandbox and prints output in the terminal. Use Ctrl/⌘ + Enter.
-- **Bundle & preview** bundles the selected file with Rolldown and opens it in a browser frame. Use Ctrl/⌘ + Shift + Enter. JSX defaults to bundling with either shortcut.
-- **Run example** adds the selected example to the current project. D3 and React install dependencies in `/home` and use separate entry files. Existing entries are reused so you can edit and rerun them. After installation, use Bundle & preview to rebuild offline.
+- Use `node index.js` in the terminal to run a script or `rolldown index.js` to bundle it and open a preview. Substitute your entry file as needed.
+- Choose **Project → Examples**, select an example and click **Run example** to add it to the current project. D3 and React install dependencies in `/home`. Existing entries are reused. After installation, run `rolldown chart.js` or `rolldown index.jsx` from `/home` to rebuild offline.
 - **CAP bookshop** installs the global CDS toolkit, creates `/home/bookshop`, then runs `cds init --add nodejs,sample && cds serve` inside it. Subsequent runs reuse the generated project. When the saved bookshop has a package-lock.json and no installed dependencies, the example runs `npm install` before starting CAP. Edit the service and run `cds serve` to restart it.
 
 ### Watch the bookshop and its React catalog
@@ -63,9 +100,9 @@ Use `help` for terminal commands and the arrow keys for history. The worker load
 
 ### On phones
 
-At 760 CSS pixels wide or less, tap the filename to open code or the port in the terminal bar to return to the live preview. The explorer slides over the workspace and closes when you pick a file. Swipe left on a file or folder to reveal **Rename** and **Delete**. Swipe right or tap the row to dismiss. Drag the terminal header up or down to switch between the minimized bar, partial drawer and full terminal. The terminal label and the minimize and restore buttons work without dragging.
+At 760 CSS pixels wide or less, tap the filename to open code or **Show preview** in the terminal bar to return to the live preview. The explorer slides over the workspace and closes when you pick a file. Swipe left on a file or folder to reveal **Rename** and **Delete**. Swipe right or tap the row to dismiss. Drag the terminal header up or down to switch between the minimized bar, partial drawer and full terminal. The terminal label and the minimize and restore buttons work without dragging.
 
-The play button runs the root project's `npm start` script when defined, changing the terminal directory to `/home` if needed. Otherwise it runs the selected JavaScript file or bundles JSX. Use **•••** for file actions, examples and the full terminal.
+Tap a script in the terminal to run it. Use **Project** for examples and imports, and **•••** for file actions and the full terminal.
 
 ### After a reload
 
@@ -102,7 +139,7 @@ Links work in the browser running the process. There is no TCP listener for curl
 - The installed `ws` package handles WebSocket handshakes, frames and control messages using HTTP upgrades and duplex sockets. Node clients can connect across jobs. For browser previews, `/__socket.js` forwards messages to a client in the server worker and requires `ws` to resolve from the entry point. Preview connections are limited to the same job. TLS and per-message compression are unsupported.
 - The playground sets `fetchOrigins` in [fetch-origins.js](fetch-origins.js) to allow `https://registry.npmjs.org` for every sandbox process through `fetch()`, `node:http` and `node:https`. The bridge forwards `Accept`, `Content-Type` and `Content-Encoding` to this origin. Add exact origins there to enable other APIs. All paths and methods on an allowed origin are available to scripts. Direct requests use browser CORS. The bridge omits credentials and blocks redirects.
 - For virtual loopback, `http.request()`, `http.get()`, `fetch` and browser previews share the HTTP/1.1 parser and virtual sockets. A connection carries one request and response or a protocol upgrade. Keep-alive pooling and pipelining are unsupported. The client supports chunked uploads, streamed responses, cancellation and inactivity timeouts.
-- Bare `require('express')` uses the lightweight [Express implementation](../../node/libs/express.js) with buffered request bodies. To try the installed package in a project entry file, run `npm install express@5.2.1` and load `require('./node_modules/express')`. The browser tests exercise JSON parsing, routing and error middleware. Other middleware can require Node APIs the playground does not provide.
+- Install Express with `npm install express` for standalone apps. In [Bookshop](http://playground.localhost:4195/?github=capire/bookshop), `npm install` pulls in Express through CAP. Some middleware may require Node APIs the playground does not provide.
 
 ## Static deployment
 

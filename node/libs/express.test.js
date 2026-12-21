@@ -86,3 +86,28 @@ test('middleware accepts alternative wildcard paths and preserves unrelated rout
   }
   assert.strictEqual((await app.handle({ method: 'GET', url: '/catalog/Books' })).body, 'books');
 });
+
+test('JSON and text middleware preserve the selected body format', async () => {
+  const app = express();
+  app.use(express.json(), express.text());
+  app.post('/', (req, res) => res.json(req.body));
+  const post = (type, text) => app.handle({
+    method: 'POST', path: '/', headers: { 'content-type': type }, body: Buffer.from(text),
+  });
+  assert.deepStrictEqual(JSON.parse((await post('application/json; charset=utf-8', '{"a":1}')).body), { a: 1 });
+  assert.strictEqual(JSON.parse((await post('text/plain', 'hello')).body), 'hello');
+  assert.strictEqual((await post('application/json', 'invalid')).statusCode, 400);
+});
+
+test('named middleware mounts expose decoded parameters only within the mount', async () => {
+  const app = express();
+  app.use(['/:entity/:id', '/:entity'], (req, res, next) => {
+    req.found = { ...req.params, path: req.path };
+    return next();
+  });
+  app.use((req, res) => res.json({ found: req.found, params: req.params, path: req.path }));
+  const res = await app.handle({ url: '/Books/one%20two/more' });
+  assert.deepStrictEqual(JSON.parse(res.body), {
+    found: { entity: 'Books', id: 'one two', path: '/more' }, params: {}, path: '/Books/one%20two/more',
+  });
+});

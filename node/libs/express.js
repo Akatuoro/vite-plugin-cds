@@ -36,6 +36,14 @@ function matchPath(routePath, requestPath) {
 
 function mountMatcher(pattern) {
   const mount = normalizePath(pattern).replace(/\/+$/, '') || '/';
+  if (mount.includes('/:')) {
+    const count = mount.split('/').length;
+    return path => {
+      const base = path.split('/').slice(0, count).join('/');
+      const { matched, params } = matchPath(mount, base);
+      if (matched) return { base, params };
+    };
+  }
   if (!mount.includes('*')) {
     return path => mount === '/' || path === mount || path.startsWith(mount + '/') ? mount : undefined;
   }
@@ -101,13 +109,15 @@ class MiniExpress {
     return this;
   }
 
-  _mount(handler, base) {
+  _mount(handler, match) {
+    const { base, params } = typeof match === 'string' ? { base: match, params: {} } : match;
     if (typeof handler?.handle === 'function') handler = handler.handle.bind(handler);
-    if (Array.isArray(handler)) return handler.map(item => this._mount(item, base));
+    if (Array.isArray(handler)) return handler.map(item => this._mount(item, match));
     if (base === '/') return handler;
 
     const run = async (req, res, next, error) => {
-      const original = { path: req.path, url: req.url, baseUrl: req.baseUrl };
+      const original = { path: req.path, url: req.url, baseUrl: req.baseUrl, params: req.params };
+      req.params = params;
       req.baseUrl += base;
       req.url = normalizePath(req.url.slice(base.length));
       req.path = normalizePath(req.path.slice(base.length));
@@ -306,7 +316,23 @@ express.static = root => {
   };
 };
 
+express.json = ({ strict = true } = {}) => (req, _res, next) => {
+  if (req.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') return next();
+  const body = req.body;
+  if (body == null || typeof body === 'object' && !ArrayBuffer.isView(body) && !(body instanceof ArrayBuffer)) return next();
+  const text = typeof body === 'string' ? body : Buffer.from(body).toString('utf8');
+  try {
+    if (strict && text && !/^\s*[[{]/.test(text)) throw new SyntaxError('Expected JSON object or array');
+    req.body = text ? JSON.parse(text) : {};
+  } catch (error) {
+    return next(Object.assign(error, { status: 400, type: 'entity.parse.failed' }));
+  }
+  return next();
+};
+
 express.text = ({ encoding = 'utf-8' } = {}) => (req, _res, next) => {
+  const type = req.get('content-type')?.split(';')[0].trim().toLowerCase();
+  if (type && type !== 'text/plain') return next();
   const { body } = req;
   req.body = ArrayBuffer.isView(body) || body instanceof ArrayBuffer
     ? Buffer.from(body).toString(encoding) : String(body ?? '');

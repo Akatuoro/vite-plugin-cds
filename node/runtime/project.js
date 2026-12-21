@@ -2,6 +2,13 @@ import path from '../polyfills/path.js'
 
 const decoder = new TextDecoder('utf8', { fatal: true, ignoreBOM: true })
 
+function contentOf(fs, file) {
+  const content = fs.readFileSync(file)
+  if (typeof content === 'string') return content
+  try { return decoder.decode(content) }
+  catch { return content }
+}
+
 export function projectFiles(fs) {
   const files = Object.create(null)
   function visit(dir) {
@@ -14,19 +21,41 @@ export function projectFiles(fs) {
       if (entry.name.startsWith('.') && (dir.includes('/node_modules') || ['.npm', '.cache', '.git'].includes(entry.name))) continue
       const file = dir + '/' + entry.name
       if (entry.isDirectory()) visit(file)
-      else if (entry.isFile()) {
-        const name = file.slice('/home/'.length)
-        const content = fs.readFileSync(file)
-        if (typeof content === 'string') files[name] = content
-        else {
-          try { files[name] = decoder.decode(content) }
-          catch { files[name] = content }
-        }
-      }
+      else if (entry.isFile()) files[file.slice('/home/'.length)] = contentOf(fs, file)
     }
   }
   if (fs.existsSync('/home')) visit('/home')
   return files
+}
+
+// Keep only the names in the last snapshot. This also preserves the walk's
+// filtering rules when a write goes through a symbolic link.
+export function trackProject(fs) {
+  let names
+  const dirty = new Set()
+  function change(file, event) {
+    if (!file || file.startsWith('/opt/')) return false
+    // A rename event includes creates and removals, which can also change
+    // empty-directory markers anywhere along the path.
+    if (event === 'rename') names = undefined
+    else if (file.startsWith('/home/') && names?.has(file.slice('/home/'.length))) dirty.add(file)
+    return true
+  }
+  function snapshot() {
+    if (!names) {
+      dirty.clear()
+      const files = projectFiles(fs)
+      names = new Set(Object.keys(files))
+      return { files }
+    }
+    const updates = Object.create(null)
+    for (const file of dirty) {
+      updates[file.slice('/home/'.length)] = contentOf(fs, file)
+    }
+    dirty.clear()
+    return { updates }
+  }
+  return { change, snapshot }
 }
 
 export function changeFile(fs, cwd, { from, to, directory = false, content = '' }) {

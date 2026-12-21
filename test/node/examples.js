@@ -26,8 +26,8 @@ export const examples = [
   {
     id: 'cap', label: 'CAP bookshop', file: catalog,
     description: 'cds init --add nodejs,sample && cds serve',
-    commands: (files, hasCds) => [
-      ...hasCds ? [] : ['npm install -g @sap/cds-dk@10.2.1'],
+    commands: (files, bins) => [
+      ...bins.includes('cds') ? [] : ['npm install -g @sap/cds-dk@10.2.1'],
       bookshopCommand(files),
     ],
   },

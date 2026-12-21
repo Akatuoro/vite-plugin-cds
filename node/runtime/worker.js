@@ -1,15 +1,15 @@
-import { changeFile, projectFiles, restoreFiles } from './project.js'
+import { changeFile, trackProject, restoreFiles } from './project.js'
 import { beginCommand, interrupt, signal } from './interrupt.js'
 import { bins, loadFiles } from 'virtual:packages'
 import { serveFilesystem } from './remote-fs.js'
 import { mountReadOnly } from './mounts.js'
 import { execPath, request, version } from './common.js'
-import { compile } from './compiler.js'
+import { compile, compileRequire } from './compiler.js'
 import { createShell } from './shell.js'
 import { resolveExecutable } from './executable.js'
 import fs from '../polyfills/fs/index.js'
 import path from '../polyfills/path.js'
-import { resolveId } from '../resolve.js'
+import { buildPreview } from './rolldown.js'
 
 const terminalEnv = { HOME: '/home', PATH: '/usr/local/bin:/bin', NODE_ENV: 'development' }
 if (bins.length) terminalEnv.PATH += ':/opt/bin'
@@ -32,72 +32,14 @@ let installed
 function loadBundles() {
   return installed ??= loadFiles().then(({ default: files }) => {
     if (Object.keys(files).length) mount('/opt', files)
+  }).catch(error => {
+    installed = undefined
+    throw error
   })
 }
 
 // Leave startup independent of the network. Commands surface any load errors.
-if (loadFiles) setTimeout(() => loadBundles().catch(() => { installed = undefined }), 0)
-
-function memoryPlugin() {
-  const effects = new Map()
-  function sideEffects(dir) {
-    if (dir === '/' || path.basename(dir) === 'node_modules') return
-    if (!effects.has(dir)) {
-      const file = path.join(dir, 'package.json')
-      const value = fs.existsSync(file)
-        ? JSON.parse(fs.readFileSync(file, 'utf8')).sideEffects
-        : sideEffects(path.dirname(dir))
-      effects.set(dir, value)
-    }
-    return effects.get(dir)
-  }
-
-  return {
-    name: 'memory',
-    resolveId,
-    load(id) {
-      const code = fs.readFileSync(id, 'utf8')
-      if (id.endsWith('.css')) {
-        return {
-          moduleType: 'js', moduleSideEffects: true,
-          code: `const style = document.createElement('style'); style.textContent = ${JSON.stringify(code)}; document.head.append(style)`,
-        }
-      }
-      // Only a package-wide opt-out lets us discard arbitrary modules.
-      return sideEffects(path.dirname(id)) === false ? { code, moduleSideEffects: false } : code
-    },
-  }
-}
-
-async function bundle(entry) {
-  const { build } = await import('@rolldown/browser')
-  const { output } = await build({
-    write: false, output: { format: 'es', codeSplitting: false },
-    input: entry,
-    transform: {
-      jsx: 'react-jsx',
-      define: { 'process.env.NODE_ENV': '"production"' },
-    },
-    plugins: [memoryPlugin()],
-  })
-  return output[0]
-}
-
-async function buildPreview(args, cwd) {
-  const [input, flag, output = 'bundle.js'] = args
-  if (!input || !(args.length === 1 || (args.length === 3 && ['-o', '--file'].includes(flag)))) {
-    throw Error('Usage: rolldown <entry> [-o <output>]')
-  }
-  const target = path.resolve(cwd, output)
-  const entry = path.resolve(cwd, input)
-  if (entry === target) throw Error('Choose a different output file from the entry')
-  const { code, moduleIds: { length: modules } } = await bundle(entry)
-  signal.throwIfAborted()
-  fs.writeFileSync(target, code)
-  const stats = { bytes: new Blob([code]).size, modules }
-  const text = `Built ${output} · ${stats.bytes} bytes · ${modules} module${modules === 1 ? '' : 's'}\n`
-  return { text, preview: code, stats }
-}
+if (loadFiles) setTimeout(() => loadBundles().catch(() => {}), 0)
 
 async function execute(payload) {
   if (!payload.control && typeof SharedArrayBuffer === 'undefined') {
@@ -139,15 +81,16 @@ async function command([program, ...args], cwd) {
 }
 
 const shell = createShell(command, '/home', terminalEnv)
+const project = trackProject(fs)
 // Commands already return their files. Coalesce writes from background servers.
 let running = false, refresh
-const filesystem = serveFilesystem(mounts, () => {
-  if (running || refresh) return
+const filesystem = serveFilesystem(mounts, (file, event) => {
+  if (!project.change(file, event) || running || refresh) return
   refresh = setTimeout(() => {
     refresh = undefined
-    if (!running) postMessage({ changed: projectFiles(fs) })
+    if (!running) postMessage({ changed: true, ...project.snapshot() })
   }, 100)
-})
+}, compileRequire)
 self.onmessage = async ({ data }) => {
   if (data.mounts) {
     for (const [dir, files] of data.mounts) mount(dir, files)
@@ -181,6 +124,6 @@ self.onmessage = async ({ data }) => {
   running = false
   if (signal.aborted) result = { failed: true, text: '^C' }
   if (data.sync) return postMessage(result)
-  postMessage({ ...result, text: result.text.trimEnd(), cwd: shell.cwd, files: projectFiles(fs),
+  postMessage({ ...result, text: result.text.trimEnd(), cwd: shell.cwd, ...project.snapshot(),
     bins: fs.existsSync('/usr/local/bin') ? fs.readdirSync('/usr/local/bin') : [] })
 }

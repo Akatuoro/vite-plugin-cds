@@ -143,9 +143,10 @@ export function createExplorer({ selectFile, changeFile, run, dependency, fileTy
 
   function cancel() {
     if (editing) {
-      editing.row?.removeAttribute('hidden')
-      editing.form.remove()
+      const { row, form } = editing
       editing = undefined
+      row?.removeAttribute('hidden')
+      form.remove()
     }
     error.textContent = ''
   }

@@ -27,8 +27,13 @@ export function timer(schedule) {
   }
 }
 
+// Legacy consumers subclass Stream with util.inherits and Stream.call(this).
+// EventEmitter initializes its listener store lazily.
+function Stream() {}
+util.inherits(Stream, EventEmitter)
+
 export const builtins = {
-  fs, 'fs/promises': promises, path, os, crypto, perf_hooks, util, stream: Object.assign(class Stream extends EventEmitter {}, stream), buffer: { Buffer }, events: EventEmitter,
+  fs, 'fs/promises': promises, path, os, crypto, perf_hooks, util, stream: Object.assign(Stream, stream, { Stream }), buffer: { Buffer }, events: EventEmitter,
   'timers/promises': { setTimeout: (ms, value) => new Promise(resolve => setTimeout(resolve, ms, value)) },
   querystring: { parse: value => Object.fromEntries(new URLSearchParams(value)), stringify: value => new URLSearchParams(value).toString() },
   url: { URL, URLSearchParams,

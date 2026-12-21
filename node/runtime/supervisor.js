@@ -58,7 +58,12 @@ export function createProcessTable() {
     clearTimeout(timeout)
   }
 
-  return { add, remove, list, signal, stop, jobs: () => [...live.values()].filter(process => process.background) }
+  function dispose() {
+    // Removing each root also terminates its descendants.
+    for (const process of live.values()) if (!process.ppid) process.force(false)
+  }
+
+  return { add, remove, list, signal, stop, dispose, jobs: () => [...live.values()].filter(process => process.background) }
 }
 
 // Processes share the terminal job's preview identity. Each one owns its

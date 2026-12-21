@@ -1,0 +1,62 @@
+import { expect, editorTest as test, run } from './registry.js'
+
+test('share edited source, review before execution and keep the original separate', async ({ page, context }) => {
+  await run(page, 'echo secret > .env')
+  const code = "console.log('repro', 6 * 7)"
+  await page.getByLabel('Source code').fill(code)
+  await page.click('[popovertarget=project-menu]')
+  await page.click('#snapshots')
+  await expect(page.locator('#included').getByLabel('.env')).not.toBeChecked()
+  await page.locator('#launch').fill('node index.js')
+  await page.getByText('Create link').click()
+  await expect(page.locator('#result')).toBeVisible()
+  const url = await page.locator('#result').inputValue()
+  const copy = await context.newPage()
+  await copy.goto(url)
+  await expect(copy.getByLabel('Source code')).toHaveValue(code)
+  await expect(copy.getByRole('log')).not.toContainText('repro 42')
+  await copy.getByText('Run project').click()
+  await expect(copy.getByRole('log')).toContainText('repro 42')
+  await copy.getByLabel('Source code').fill('changed')
+  await page.reload()
+  await run(page, 'code .')
+  await expect(page.getByLabel('Source code')).toHaveValue(code)
+})
+
+test('run a generated iframe inside an isolated page', async ({ page }) => {
+  await page.click('[popovertarget=project-menu]')
+  await page.click('#snapshots')
+  await page.locator('#launch').fill('node index.js')
+  await page.getByText('Create embed').click()
+  await expect(page.locator('#result')).toBeVisible()
+  const html = await page.locator('#result').inputValue()
+  await page.setContent(html)
+  const frame = page.frameLocator('iframe')
+  await frame.getByText('Run project').click({ timeout: 10000 })
+  await expect(frame.getByRole('log')).toContainText('Hello from Node!')
+})
+
+test('compare and fork an immutable checkpoint', async ({ page, context }) => {
+  await page.click('[popovertarget=project-menu]')
+  await page.click('#checkpoints')
+  await page.getByLabel('Checkpoint name').fill('Baseline')
+  await page.getByText('Save checkpoint').click()
+  await expect(page.getByText('Open copy of Baseline', { exact: false })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.getByLabel('Source code').fill('new version')
+  await page.click('[popovertarget=project-menu]')
+  await page.click('#checkpoints')
+  await expect(page.locator('#versions pre').last()).toHaveText('new version')
+  const opened = context.waitForEvent('page')
+  await page.getByText('Open copy of Baseline', { exact: false }).click()
+  const copy = await opened
+  await expect(copy.getByLabel('Source code')).toHaveValue(/Hello from Node/)
+  await expect(page.getByLabel('Source code')).toHaveValue('new version')
+})
+
+test('CommonJS can synchronously require ES modules with imports and re-exports', async ({ page }) => {
+  await run(page, "echo 'export const value = 42' > value.mjs")
+  await run(page, "echo 'export { value } from \"./value.mjs\"' > index.mjs")
+  const result = await run(page, "echo 'const m = require(\"./index.mjs\"); console.log(m.value, m === require(\"./index.mjs\"))' > check.cjs && node check.cjs")
+  await expect(result).toHaveText('42 true')
+})

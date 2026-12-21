@@ -2,12 +2,11 @@ import { expect, run, editorTest as test } from './registry.js'
 import npm from 'npm/package.json' with { type: 'json' }
 
 test('run npm, edit the entry point and rebuild the preview in the browser', async ({ page }) => {
-  await page.getByRole('button', { name: 'Run Node' }).click()
+  await run(page, 'node index.js')
   await expect(page.getByRole('log')).toContainText('Hello from Node!')
   const preview = page.frameLocator('iframe').locator('body')
   await page.getByLabel('Source code').fill("document.body.textContent = 'Answer ' + (6 * 7)")
-  await page.getByRole('button', { name: 'File actions' }).click()
-  await page.getByRole('button', { name: 'Bundle & preview' }).click()
+  await run(page, 'rolldown index.js')
   await expect(preview).toHaveText('Answer 42')
   await page.getByRole('button', { name: 'bundle.js' }).click()
   await expect(page.getByLabel('Source code')).toHaveValue(/Answer/)
@@ -213,7 +212,8 @@ test('tree-shake lodash-es and rebuild offline', async ({ page }) => {
 })
 
 test('install React and run an editable JSX counter', async ({ page }) => {
-  await page.locator('[popovertarget=examples]').click()
+  await page.click('[popovertarget=project-menu]')
+  await page.click('#examples summary')
   await page.getByLabel('Example', { exact: true }).selectOption('react')
   await page.getByRole('button', { name: 'Run example' }).click()
   await expect(page.getByRole('log')).toContainText('Built bundle.js', { timeout: 30000 })
@@ -256,7 +256,7 @@ test('serve the real CAP preview and OData endpoints in the browser', async ({ p
     return page.evaluate(async ({ relative, base, headers }) => {
       const response = await fetch(new URL(relative, base), { headers })
       return {
-        status: response.status, type: response.headers.get('content-type'),
+        status: response.status, type: response.headers.get('content-type')?.split(';')[0],
         version: response.headers.get('odata-version'), etag: response.headers.get('etag'),
         body: await response.text(),
       }
@@ -328,7 +328,8 @@ test('offer three examples and run the D3 chart', async ({ page }) => {
 
   await expect(picker.locator('option')).toHaveText(['D3 chart', 'React counter', 'CAP bookshop'])
   await expect(page.locator('#project-files button')).toHaveCount(3)
-  await page.locator('[popovertarget=examples]').click()
+  await page.click('[popovertarget=project-menu]')
+  await page.click('#examples summary')
   await picker.selectOption('chart')
   await runExample.click()
   await preview.getByRole('button', { name: 'Fri, 95 visits' }).press('Enter')
@@ -446,7 +447,8 @@ test('initialize a project and recover from command and registry errors', async 
 
 test('generate the full CAP sample and restart it offline without losing edits', async ({ page }) => {
   test.setTimeout(90000)
-  await page.locator('[popovertarget=examples]').click()
+  await page.click('[popovertarget=project-menu]')
+  await page.click('#examples summary')
   await page.getByLabel('Example', { exact: true }).selectOption('cap')
   const start = page.locator('#run-example')
   await start.click()
@@ -459,7 +461,8 @@ test('generate the full CAP sample and restart it offline without losing edits',
   const updated = await editor.inputValue() + '\n// edited'
   await editor.fill(updated)
   await page.context().setOffline(true)
-  await page.locator('[popovertarget=examples]').click()
+  await page.click('[popovertarget=project-menu]')
+  await page.click('#examples summary')
   await start.click()
   await expect(start).toBeEnabled({ timeout: 30000 })
   await expect(log.locator('div').last()).toContainText('HTTP preview is available')

@@ -96,19 +96,52 @@ export class Readable extends EventEmitter {
   }
 
   pipe(destination) {
-    this.on('data', (chunk) => {
-      if (typeof destination.write === 'function') {
-        if (destination.write(chunk) === false) {
-          this.pause();
-          destination.once('drain', () => this.resume());
-        }
+    const resume = () => this.resume();
+    const write = chunk => {
+      if (typeof destination.write !== 'function') return destination.push?.(chunk);
+      if (destination.write(chunk) === false) {
+        this.pause();
+        destination.once('drain', resume);
       }
-      else if (typeof destination.push === 'function') destination.push(chunk);
-    });
-    this.on('end', () => {
-      if (typeof destination.end === 'function') destination.end();
-    });
+    };
+    const cleanup = () => {
+      this.off('data', write);
+      this.off('end', end);
+      destination.off?.('drain', resume);
+      destination.off?.('close', cleanup);
+      this._pipes.delete(cleanup);
+    };
+    const end = () => {
+      cleanup();
+      destination.end?.();
+    };
+    (this._pipes ??= new Map()).set(cleanup, destination);
+    this.on('data', write);
+    this.on('end', end);
+    destination.once?.('close', cleanup);
     return destination;
+  }
+
+  unpipe(destination) {
+    for (const [cleanup, target] of this._pipes ?? []) {
+      if (destination && target !== destination) continue;
+      cleanup();
+      target.emit?.('unpipe', this);
+    }
+    return this;
+  }
+
+  destroy(error) {
+    if (this.destroyed) return this;
+    this.destroyed = true;
+    this.readable = false;
+    this.unpipe();
+    if (error) {
+      this.errored = error;
+      this.emit('error', error);
+    }
+    if (!this._readableState.endEmitted) this.emit('close');
+    return this;
   }
 
   async *[Symbol.asyncIterator]() {

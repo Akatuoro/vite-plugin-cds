@@ -36,7 +36,8 @@ export function timers(onIdle) {
   return {
     api: {
       setTimeout: start.bind(null, false), setInterval: start.bind(null, true),
-      clearTimeout: clear, clearInterval: clear,
+      setImmediate: (fn, ...args) => start(false, fn, 0, ...args),
+      clearTimeout: clear, clearInterval: clear, clearImmediate: clear,
     },
     get active() {
       for (const { handle } of handles.values()) if (handle.hasRef()) return true

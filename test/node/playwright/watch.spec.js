@@ -2,7 +2,8 @@ import { expect, run, editorTest as test } from './registry.js'
 
 test('cds w shares the CAP origin and preserves React state across JSX and CSS edits', async ({ page }) => {
   test.setTimeout(90000)
-  await page.locator('[popovertarget=examples]').click()
+  await page.click('[popovertarget=project-menu]')
+  await page.click('#examples summary')
   await page.getByLabel('Example', { exact: true }).selectOption('cap')
   await page.locator('#run-example').click()
   const preview = page.frameLocator('iframe[title="Preview"]')
@@ -43,7 +44,8 @@ test('cds w shares the CAP origin and preserves React state across JSX and CSS e
 
 test('cds watch restarts CAP and recovers from a broken model', async ({ page }) => {
   test.setTimeout(90000)
-  await page.locator('[popovertarget=examples]').click()
+  await page.click('[popovertarget=project-menu]')
+  await page.click('#examples summary')
   await page.getByLabel('Example', { exact: true }).selectOption('cap')
   await page.locator('#run-example').click()
   const preview = page.frameLocator('iframe[title="Preview"]')
@@ -56,6 +58,12 @@ test('cds watch restarts CAP and recovers from a broken model', async ({ page })
   await expect(preview.locator('#webapps')).toBeVisible()
   await expect.poll(() => preview.locator('body').evaluate(() => window.LiveReload?.connector?.protocol)).toBeGreaterThanOrEqual(7)
   await expect(preview.locator('script[src="/__reload.js"]')).toHaveCount(0)
+  await preview.getByText('Catalog Service', { exact: true }).click()
+  const books = await preview.getByRole('link', { name: /Books/ }).first().getAttribute('href')
+  const table = await page.context().newPage()
+  await table.goto(new URL(books, home).href)
+  await expect(table.getByText('Wuthering Heights')).toBeVisible()
+  await table.close()
   const registry = await run(page, 'cat /home/.cds/services/4004.json')
   await expect(registry).toContainText('CatalogService')
   const source = await editor.inputValue()
@@ -72,7 +80,8 @@ test('cds watch restarts CAP and recovers from a broken model', async ({ page })
 test('a saved bookshop restores Vite before switching to watch', async ({ page }) => {
   test.setTimeout(90000)
   const bookshop = async () => {
-    await page.locator('[popovertarget=examples]').click()
+    await page.click('[popovertarget=project-menu]')
+    await page.click('#examples summary')
     await page.getByLabel('Example', { exact: true }).selectOption('cap')
     await page.locator('#run-example').click()
     await expect(page.frameLocator('iframe[title="Preview"]').locator('#webapps')).toBeVisible({ timeout: 30000 })

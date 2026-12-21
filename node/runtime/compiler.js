@@ -80,3 +80,21 @@ export async function compile(graph, inline) {
     await build.close()
   }
 }
+
+// Transform one synchronous ES module at a time. Leave its dependencies to
+// the process loader so they share require.cache and the virtual filesystem.
+export async function compileRequire(source) {
+  const { build } = await import('@rolldown/browser')
+  const { output } = await build({
+    input: 'entry.mjs',
+    write: false,
+    platform: 'node',
+    output: { format: 'cjs', exports: 'named', minify: false },
+    plugins: [{
+      name: 'require-esm',
+      resolveId(id, importer) { return importer ? { id, external: true } : id },
+      load() { return source },
+    }],
+  })
+  return output[0].code
+}

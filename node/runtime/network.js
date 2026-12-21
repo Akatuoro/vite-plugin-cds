@@ -131,7 +131,7 @@ export function createNetwork(channel, onChange = () => {}, previewSocket) {
       servers.delete(port)
       changed()
     },
-    track, loopback,
+    loopback,
     fetch(input, init) {
       return track(async () => {
         const request = new Request(input, init)
