@@ -11,6 +11,8 @@
     "@shikijs/engine-javascript": "4.0.2",
     "@shikijs/langs": "4.0.2",
     "@shikijs/primitive": "4.0.2",
+    "buffer": "6.0.3",
+    "isomorphic-git": "1.45.16",
     "npm": "11.9.0"
   }
 }

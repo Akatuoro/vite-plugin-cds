@@ -392,3 +392,67 @@ dialog .danger:hover { background: #ffc0bc }
 #github-link, body > a { color: var(--accent) }
 #github-link:not([href]) { color: var(--muted); opacity: .65 }
 #github-hint { overflow-wrap: anywhere; color: #ffa9a3 }
+
+.project-controls, #checkpoint-bar, #point-menu, .point-heading, .point-row { display: flex; align-items: center }
+#checkpoint-bar { margin-left: 6px; border-left: 1px solid var(--line); padding-left: 6px }
+#checkpoint-bar svg { stroke-linecap: round; stroke-linejoin: round }
+#point-add { color: var(--accent) }
+#point-menu { gap: 7px; color: var(--text); min-width: 0 }
+#point-menu svg { flex: none; color: var(--accent) }
+#point-menu svg:last-child { width: 11px; color: var(--muted) }
+#point-menu span { width: min(14vw, 154px); text-align: left; overflow: hidden; text-overflow: ellipsis }
+#point-menu.modified svg:first-child { color: #e4ba78 }
+#point-history {
+  left: 103px; top: 44px; width: min(384px, 96vw); max-height: calc(100dvh - 60px);
+  overflow: auto; padding: 5px;
+}
+.point-heading { padding: 9px 10px 12px; font-size: 13px; font-weight: 600 }
+.point-heading span { margin-left: auto; font-size: 11px; color: var(--muted); font-weight: 400 }
+#point-list { max-height: 55dvh; overflow-y: auto; overscroll-behavior: contain }
+.point-row { border-radius: 6px }
+.point-row:hover, .point-row:focus-within { background: #303035 }
+.point-row.current { color: var(--accent); background: var(--selected) }
+.point-row button { min-height: 38px; padding: 6px; color: inherit }
+.point-row .point-select {
+  display: flex; min-width: 0; align-items: center; flex: 1; text-align: left; gap: 8px; padding: 0 7px;
+}
+.point-row .point-select:hover { background: transparent }
+.point-select span { text-overflow: ellipsis; overflow: hidden }
+.point-select time { margin-left: auto; color: var(--muted); font-size: 11px }
+.point-row .point-graph { height: 38px; flex: none; overflow: visible; stroke: var(--muted); stroke-width: 1.25 }
+.point-graph circle { fill: #212124; stroke: currentColor; stroke-width: 1.6 }
+.current .point-graph circle { fill: var(--accent) }
+.point-row button:not(.point-select) { color: var(--muted) }
+.point-row input { flex: 1; margin: 3px 4px; background: var(--canvas); border: 0; border-radius: 5px; padding: 5px }
+#point-compare { width: 100%; text-align: left; padding: 9px; margin-top: 6px; border-top: 1px solid #404047 }
+#point-notice {
+  position: absolute; z-index: 4; left: 50%; transform: translateX(-50%); top: calc(52px + env(safe-area-inset-top));
+  width: max-content; max-width: 90vw; padding: 7px 12px; font-size: 12px; border-radius: 8px;
+  overflow-wrap: anywhere; background: var(--selected); color: var(--accent); box-shadow: 0 2px 9px #0005;
+  pointer-events: none;
+}
+#point-notice.error { background: #492832; color: #ffcece }
+#share-source { color: var(--accent); overflow-wrap: anywhere }
+@media (max-width: 1000px) {
+  #point-menu span { max-width: 100px }
+  .topbar h1 { max-width: 21vw }
+}
+@media (max-width: 760px) {
+  .project-controls { display: contents }
+  #current-file { order: 1 }
+  #checkpoint-bar { order: 2; border: 0; padding: 0; margin: 0 }
+  .topbar .file-actions { order: 3 }
+  #point-menu { min-width: 44px; justify-content: center }
+  #point-menu span, #point-menu svg:last-child { display: none }
+  #point-history { left: auto; right: 2vw; top: calc(49px + env(safe-area-inset-top)) }
+  .point-row button, #point-compare { min-height: 44px; min-width: 40px }
+  .point-row .point-graph { height: 44px }
+  .point-row input { font-size: 16px }
+}
+@media (max-width: 510px) {
+  .point-heading { padding-block: 0 5px }
+  .point-heading span { display: none }
+  .point-heading button { min-width: 44px; min-height: 44px }
+  .point-heading svg { margin: auto }
+  #point-back { margin-left: auto }
+}

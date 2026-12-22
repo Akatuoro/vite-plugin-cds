@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { InMemoryFS } from '../polyfills/fs/index.js'
-import { changeFile, projectFiles, restoreFiles } from './project.js'
+import { changeFile, projectFiles, restoreFiles, replaceProject } from './project.js'
 
 test('empty directories, text and binary imports survive moving and reopening a project', () => {
   const fs = new InMemoryFS()
@@ -35,4 +35,24 @@ test('explorer changes reject collisions, traversal, links, folder cycles and re
   assert.equal(fs.readFileSync('app/src/data'), 'keep')
   assert.equal(fs.existsSync('app/sub'), false)
   assert.equal(fs.existsSync('/tmp/new'), false)
+})
+
+test('switches replace project files and reuse compatible installs including hidden binaries', () => {
+  const fs = new InMemoryFS()
+  fs.writeFileSync('app/package.json', '{}')
+  fs.writeFileSync('app/node_modules/cli/run.js', 'ok')
+  fs.mkdirSync('app/node_modules/.bin')
+  fs.symlinkSync('../cli/run.js', 'app/node_modules/.bin/cli')
+  fs.writeFileSync('old.txt', 'remove')
+  fs.writeFileSync('.git/HEAD', 'private')
+  assert.throws(() => replaceProject(fs, { '../outside': '' }))
+  assert.ok(fs.existsSync('old.txt'))
+  replaceProject(fs, { 'app/package.json': '{}', 'empty/': null, 'new.bin': Uint8Array.of(255) })
+  assert.equal(fs.existsSync('old.txt'), false)
+  assert.equal(fs.readFileSync('app/node_modules/.bin/cli'), 'ok')
+  assert.equal(fs.readFileSync('.git/HEAD'), 'private')
+  assert.equal(fs.readFileSync('new.bin')[0], 255)
+  assert.ok(fs.statSync('empty').isDirectory())
+  replaceProject(fs, { 'app/package.json': '{}', 'app/package-lock.json': '{}' })
+  assert.equal(fs.existsSync('app/node_modules'), false)
 })

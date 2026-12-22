@@ -1,21 +1,44 @@
-// Store changed files individually so another tab's unrelated edits survive.
-export async function openProject(initial, status) {
-  const request = indexedDB.open('node-playground', 1)
+export function completed(transaction) {
+  return new Promise((resolve, reject) => {
+    transaction.oncomplete = resolve
+    transaction.onabort = () => reject(transaction.error)
+  })
+}
+
+export function openDatabase(initial) {
+  const request = indexedDB.open('node-playground', 2)
   request.onupgradeneeded = () => {
-    const store = request.result.createObjectStore('files')
-    for (const [name, content] of initial) store.put(content, name)
+    const db = request.result
+    if (!db.objectStoreNames.contains('files')) {
+      const store = db.createObjectStore('files')
+      for (const [name, content] of initial) store.put(content, name)
+    }
+    db.createObjectStore('heads')
+    db.createObjectStore('points', { keyPath: 'id' }).createIndex('project', 'project')
+    db.createObjectStore('trees').createIndex('objects', 'objects', { multiEntry: true })
+    db.createObjectStore('objects')
   }
-  const db = await new Promise((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result)
+  return new Promise((resolve, reject) => {
+    let blocked = false
+    request.onsuccess = () => {
+      if (blocked) return request.result.close()
+      request.result.onversionchange = () => request.result.close()
+      resolve(request.result)
+    }
+    request.onblocked = () => {
+      blocked = true
+      reject(new DOMException('Close older playground tabs and reload to upgrade storage.', 'VersionError'))
+    }
     request.onerror = () => reject(request.error)
   })
+}
+
+// Store changed files individually so another tab's unrelated edits survive.
+export async function openProject(db, initial, status) {
   const store = db.transaction('files').objectStore('files')
   const keys = store.getAllKeys()
   const values = store.getAll()
-  await new Promise((resolve, reject) => {
-    store.transaction.oncomplete = resolve
-    store.transaction.onabort = () => reject(store.transaction.error)
-  })
+  await completed(store.transaction)
   const files = new Map(keys.result.map((key, index) => [key, values.result[index]]))
   let revision = 0, resetting = false
   const unsaved = new Map()
@@ -55,14 +78,12 @@ export async function openProject(initial, status) {
     // Queue behind earlier saves and block late writes from running processes until reload.
     resetting = true
     try {
-      await new Promise((resolve, reject) => {
-        const transaction = db.transaction('files', 'readwrite')
-        const store = transaction.objectStore('files')
-        transaction.oncomplete = resolve
-        transaction.onabort = () => reject(transaction.error)
-        store.clear()
-        for (const [name, content] of initial) store.put(content, name)
-      })
+      const transaction = db.transaction(['files', 'heads'], 'readwrite')
+      const store = transaction.objectStore('files')
+      transaction.objectStore('heads').delete('local')
+      store.clear()
+      for (const [name, content] of initial) store.put(content, name)
+      await completed(transaction)
     } catch (error) {
       resetting = false
       save([...unsaved])

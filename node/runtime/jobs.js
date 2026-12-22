@@ -151,6 +151,7 @@ export function createJobs({ worker, registry, bridge, print, commandTimeout }) 
   return {
     execute,
     watching: () => processes.jobs().some(owner => owner.watch),
+    stopAll: processes.dispose,
     dispose() {
       disposed = true
       processes.dispose()

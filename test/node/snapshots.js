@@ -31,7 +31,7 @@ function validateSnapshot(entries, command) {
 export async function projectHash({ files, active, command }) {
   const entries = [...files].map(([name, data]) => [name, data instanceof Uint8Array ? { bytes: encode(data) } : data])
   validateSnapshot(entries, command)
-  const json = JSON.stringify({ entries, active, command })
+  const json = JSON.stringify({ entries, active: files.has(active) ? active : undefined, command })
   const blob = new Blob([json])
   if (blob.size > maxBytes) throw Error('Project exceeds 2 MiB. Select fewer files.')
   const compressed = await new Response(blob.stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()
@@ -67,8 +67,8 @@ export async function readHash(hash) {
   return { files, active: files.has(active) ? active : undefined, command }
 }
 
-// Checkpoints are immutable. Opening one always starts a separate working copy.
-export async function checkpoints(action, key, snapshot) {
+// Preserve links to the original, unscoped full-file snapshots.
+export async function legacyCheckpoints(action, key) {
   const db = await new Promise((resolve, reject) => {
     const request = indexedDB.open('node-playground-checkpoints', 1)
     request.onupgradeneeded = () => request.result.createObjectStore('snapshots')
@@ -79,7 +79,7 @@ export async function checkpoints(action, key, snapshot) {
     return await new Promise((resolve, reject) => {
       const tx = db.transaction('snapshots', action === 'get' || action === 'list' ? 'readonly' : 'readwrite')
       const store = tx.objectStore('snapshots')
-      const request = action === 'list' ? store.getAllKeys() : action === 'save' ? store.add(snapshot, key) : store[action](key)
+      const request = action === 'list' ? store.getAllKeys() : store[action](key)
       tx.oncomplete = () => resolve(request.result)
       tx.onabort = () => reject(tx.error)
     })

@@ -30,6 +30,8 @@ export function createRuntime({
   }
   // An editor save needs no copy of the entire project and dependency tree.
   run.sync = sources => enqueue({ sync: true, sources })
+  run.stopAll = jobs.stopAll
+  run.replace = sources => enqueue({ replace: true, sources, command: '' })
   run.dispose = dispose
   run.watching = jobs.watching
   run.interrupt = interrupt

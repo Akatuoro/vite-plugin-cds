@@ -38,15 +38,39 @@
 </head>
 <body>
   <header class="topbar">
-    <button popovertarget="project-menu">
-      Project
-      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 5.5 5 5 5-5"/></svg>
-    </button>
+    <div class="project-controls">
+      <button popovertarget="project-menu">
+        Project
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 5.5 5 5 5-5"/></svg>
+      </button>
+      <div id="checkpoint-bar" role="group" aria-label="Checkpoints" hidden>
+        <button id="point-back" aria-label="Previous checkpoint" title="Previous checkpoint" disabled>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m10 3-5 5 5 5"/></svg>
+        </button>
+        <button id="point-menu" popovertarget="point-history" aria-label="Checkpoint history" title="Checkpoint history">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="4" cy="3" r="2"/><circle cx="4" cy="13" r="2"/><circle cx="12" cy="4" r="2"/><path d="M4 5v6M4 11c0-4 8 0 8-5"/></svg>
+          <span>Working copy</span>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 5.5 5 5 5-5"/></svg>
+        </button>
+        <button id="point-forward" aria-label="Next checkpoint" title="Next checkpoint" disabled>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg>
+        </button>
+        <button id="point-add" aria-label="Create checkpoint" aria-keyshortcuts="Control+S Meta+S" title="Create checkpoint (Ctrl/⌘ + S)" disabled>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v12M2 8h12"/></svg>
+        </button>
+      </div>
+    </div>
     <h1>playground</h1>
     <button class="phone" id="current-file" title="Show code"><span id="current-type"></span><span id="current-name">playground</span></button>
     <span id="save-status" aria-live="polite">Opening project…</span>
     <span id="status" role="status"><i></i><span>Starting</span></span>
   </header>
+  <div id="point-history" popover>
+    <div class="point-heading">Checkpoints <span>Saved in this browser</span></div>
+    <div id="point-list"></div>
+    <button id="point-compare">Compare checkpoints…</button>
+  </div>
+  <div id="point-notice" role="status" hidden></div>
   <div id="project-menu" popover>
     <button id="open-editor">Open editor</button>
     <hr>
@@ -181,6 +205,7 @@
       </div>
       <label>Run command from /home<input id="launch" maxlength="2048" spellcheck="false" autocomplete="off"></label>
       <section id="sharing">
+        <p id="share-source" hidden></p>
         <p>Anyone with the link can read the command and selected files. Check for secrets before sharing.</p>
         <details><summary></summary><section id="included"></section></details>
         <div><button type="button" id="embed">Create embed</button><button type="button" class="primary" id="link">Create link</button></div>
@@ -188,7 +213,7 @@
         <button type="button" id="copy" hidden>Copy</button>
       </section>
       <section id="timeline" hidden>
-        <p>Save all project files in this browser. Open a copy to experiment in a new tab without changing the original.</p>
+        <p>Use + in the header to save instantly. Switch checkpoints there, or compare versions and open a separate copy here.</p>
         <div><input id="checkpoint-name" aria-label="Checkpoint name" placeholder="Checkpoint name" maxlength="80"><button type="button" class="primary" id="save-point">Save checkpoint</button></div>
         <section id="compare" hidden>
           <div><select aria-label="Base checkpoint"></select><span>vs</span><select aria-label="Compare with"></select></div>

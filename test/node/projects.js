@@ -1,4 +1,5 @@
-import { checkpoints, projectHash, validateCommand } from './snapshots.js'
+import { legacyCheckpoints, projectHash, validateCommand } from './snapshots.js'
+import { differences, title } from './checkpoints.js'
 
 export function projectURL(search = '') {
   const url = new URL('/', location.origin)
@@ -22,15 +23,9 @@ function describe(data) {
   return typeof data === 'string' ? data : 'Binary · ' + data.length + ' bytes'
 }
 
-function equal(a, b) {
-  return a === b || (a instanceof Uint8Array && b instanceof Uint8Array &&
-    a.length === b.length && a.every((byte, i) => byte === b[i]))
-}
-
 function compare(left, right) {
   changes.replaceChildren()
-  for (const name of [...new Set([...left.keys(), ...right.keys()])].sort()) {
-    if (equal(left.get(name), right.get(name))) continue
+  for (const name of differences(left, right).sort()) {
     const kind = !left.has(name) ? 'Added' : !right.has(name) ? 'Deleted' : 'Changed'
     changes.add(new Option(kind + ' · ' + name, name))
   }
@@ -45,7 +40,7 @@ function compare(left, right) {
   changes.onchange()
 }
 
-export function projectDialog(capture) {
+export function projectDialog(capture, history, setCommand) {
   let snapshot
   function action(task) {
     return async () => {
@@ -72,8 +67,12 @@ export function projectDialog(capture) {
     get('share-tab').setAttribute('aria-pressed', !history)
   }
 
-  function openDialog(history) {
-    snapshot = capture()
+  function openDialog(compareMode, project = capture()) {
+    snapshot = project
+    get('history-tab').hidden = Boolean(project.id)
+    get('share-tab').textContent = project.id ? 'Share checkpoint' : 'Share'
+    get('share-source').hidden = !project.id
+    get('share-source').textContent = project.id ? title(project) : ''
     launch.value = snapshot.command
     included.replaceChildren()
     for (const name of [...snapshot.files.keys()].sort()) {
@@ -87,11 +86,12 @@ export function projectDialog(capture) {
     }
     resetResult()
     dialog.showModal()
-    if (history) return timeline()
+    if (compareMode) return timeline()
     tab(false)
   }
 
   get('snapshots').onclick = () => openDialog(false)
+  get('history-tab').disabled = !history
   get('checkpoints').onclick = action(() => openDialog(true))
 
   function command() {
@@ -121,27 +121,34 @@ export function projectDialog(capture) {
     const key = base.value
     const other = target.value
     fork.href = projectURL(new URLSearchParams({ checkpoint: key }))
-    const saved = await checkpoints('get', key)
-    const current = other ? await checkpoints('get', other) : snapshot
+    const saved = await history.get(key)
+    const current = other ? await history.get(other) : snapshot
     if (key !== base.value || other !== target.value) return
     if (!saved || !current) throw Error('Checkpoint unavailable. Reopen Checkpoints.')
-    fork.textContent = 'Open copy of ' + saved.name + ' ↗'
+    fork.textContent = 'Open copy of ' + title(saved) + ' ↗'
     compare(saved.files, current.files)
   }
 
   async function timeline() {
     tab(true)
     get('compare').hidden = true
-    const keys = (await checkpoints('list')).reverse()
+    await history.refresh()
+    const points = history.list
+    if (history.local) {
+      for (const id of (await legacyCheckpoints('list')).reverse()) {
+        const [time, , name] = JSON.parse(id)
+        points.push({ id, time, name })
+      }
+    }
     base.replaceChildren()
     target.replaceChildren(new Option('Current project', ''))
-    for (const key of keys) {
-      const [time, , name] = JSON.parse(key)
-      const title = name + ' · ' + new Date(Number(time)).toLocaleString()
-      base.add(new Option(title, key))
-      target.add(new Option(title, key))
+    for (const point of points) {
+      const label = title(point) + ' · ' + new Date(Number(point.time)).toLocaleString()
+      base.add(new Option(label, point.id))
+      target.add(new Option(label, point.id))
     }
-    if (!keys.length) return
+    if (!points.length) return
+    if (history.points.has(history.current.id)) base.value = history.current.id
     get('compare').hidden = false
     await refresh()
   }
@@ -150,15 +157,19 @@ export function projectDialog(capture) {
   get('share-tab').onclick = () => tab(false)
   get('save-point').onclick = action(async () => {
     const field = get('checkpoint-name')
-    const name = field.value.trim() || 'Checkpoint'
-    const key = JSON.stringify([Date.now(), crypto.randomUUID(), name])
-    await checkpoints('save', key, { ...snapshot, command: command(), name })
+    const launchCommand = command()
+    const latest = capture()
+    const custom = launchCommand !== latest.command ? launchCommand : latest.custom
+    await history.create({ ...latest, command: launchCommand, custom }, field.value.trim())
+    setCommand(custom)
+    snapshot = capture()
     field.value = ''
     await timeline()
   })
   get('remove-point').onclick = action(async () => {
     if (!confirm('Delete ' + base.selectedOptions[0].text + '?')) return
-    await checkpoints('delete', base.value)
+    await history.remove(base.value, capture())
     await timeline()
   })
+  return project => openDialog(false, project)
 }

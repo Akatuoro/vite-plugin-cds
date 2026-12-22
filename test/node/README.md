@@ -46,9 +46,18 @@ Choose **Project → Share… → Create embed** and copy the iframe markup into
 
 ## Checkpoints
 
-Choose **Project → Checkpoints…**. Name a checkpoint and click **Save checkpoint**. Checkpoints include the run command and all project files outside dependencies, even files unchecked for sharing. They remain in IndexedDB for this browser and origin. Resetting the playground leaves checkpoints intact. Use **Delete checkpoint** to remove individual copies.
+Use **+** beside the branch icon in the header or press **Ctrl/⌘ + S** to checkpoint your current work. The server keeps running. The playground suggests a label based on changed files. Open **Checkpoint history** and use the pencil to rename any saved checkpoint. Clear its name to return to the automatic label.
 
-Select a checkpoint on the left and another checkpoint or the current project on the right. Choose a changed file to compare text side by side. Binary changes show byte counts. **Open copy** opens the left checkpoint in a fresh tab. Edit and save another checkpoint to keep an alternative implementation. Running processes, database state held only in memory, installed packages and terminal output are excluded.
+- Use the arrows to go back and forward, or select any row to switch in the same tab. On narrow screens the arrows are inside the history menu.
+- If you have edits, going back saves them as a **Draft** and returns to the last checkpoint. Go forward to recover the draft. Editing an earlier version and saving creates a branch. Both alternatives stay in the menu.
+- To share a reproduction, use the share icon beside the version you want. Review the files and run command before creating a link. The link includes only that selection. Other checkpoints and local Git history stay in your browser.
+- Choose **Compare checkpoints…** to compare two saved versions or a checkpoint against your working copy. **Open copy** opens the left version in a temporary tab. **Project → Checkpoints…** also provides comparison, deletion and access to older snapshots from before Git checkpoints.
+
+Switching stops background processes and closes their previews. Run the server again when ready. The terminal returns to `/home`. Compatible installed packages stay available while the tab is open. If a package manifest or lockfile changes, reinstall the dependencies. Checkpoints exclude installed packages, terminal output, live processes and in-memory database state.
+
+Checkpoints are local Git commits stored in IndexedDB for this browser and origin. They capture project files, including binary files and files unchecked for sharing. The playground saves empty folders, the active file, selection and run command alongside the commit. It never writes to the project's `.git` directory or pushes changes upstream.
+
+The regular workspace resumes the selected checkpoint and autosaved files on reload. GitHub imports, Gists, shared links and independent copies each have separate histories. Reloading a temporary project still opens its original source. Use its history menu to return to a checkpoint. Resetting the playground leaves saved checkpoints intact.
 
 ## Working in the playground
 

@@ -106,6 +106,8 @@ Each runner serializes commands and retains its own in-memory filesystem and wor
 
 Call `run.interrupt()` to interrupt the current command. This closes its Node sandbox or aborts pending npm downloads. Synchronous work in the runtime worker can finish before it processes the interrupt. Completed filesystem writes remain in place. Use `kill <pid>` for a listening server.
 
+To switch projects while the terminal is idle, call `run.stopAll()` to stop background jobs. Use `await run('')` to collect their final writes, then `await run.replace(sources)` to replace the project and return to `/home`. Supply all project files with relative paths. Empty folders use a trailing slash and a `null` value. Installed packages are reused where the manifest and lockfiles match.
+
 Call `run.dispose()` when you no longer need the runtime. It stops all processes, closes previews and discards the in-memory filesystem. Active, queued and future calls to `run()` and `run.sync()` reject. Repeated disposal is safe.
 
 Preview startup has a separate 10-second deadline. If it times out, the server stays available on the virtual network and the command queue can continue.

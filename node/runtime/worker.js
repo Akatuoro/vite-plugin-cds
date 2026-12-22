@@ -1,4 +1,4 @@
-import { changeFile, trackProject, restoreFiles } from './project.js'
+import { changeFile, trackProject, restoreFiles, replaceProject } from './project.js'
 import { beginCommand, interrupt, signal } from './interrupt.js'
 import { bins, loadFiles } from 'virtual:packages'
 import { serveFilesystem } from './remote-fs.js'
@@ -114,7 +114,10 @@ self.onmessage = async ({ data }) => {
   let result
   try {
     Object.assign(terminalEnv, data.env)
-    if (data.sources) restoreFiles(fs, data.sources)
+    if (data.replace) {
+      replaceProject(fs, data.sources)
+      await shell.run('cd /home')
+    } else if (data.sources) restoreFiles(fs, data.sources)
     if (data.change) changeFile(fs, shell.cwd, data.change)
     if (data.sync) result = {}
     else result = await shell.run(data.command)

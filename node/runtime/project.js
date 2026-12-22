@@ -90,10 +90,55 @@ export function changeFile(fs, cwd, { from, to, directory = false, content = '' 
   else fs.writeFileSync(target, content)
 }
 
-export function restoreFiles(fs, sources) {
+export function restoreFiles(fs, sources, root = '/home') {
   for (const [name, code] of Object.entries(sources)) {
-    const target = path.resolve('/home', name)
+    const target = path.resolve(root, name)
     if (name.endsWith('/') && code === null) fs.mkdirSync(target, { recursive: true })
     else fs.writeFileSync(target, code)
+  }
+}
+
+// Build a clean working tree without following old project links. Moving an
+// install as a directory preserves hidden npm binaries and symlinks.
+export function replaceProject(fs, sources) {
+  for (const name of Object.keys(sources)) {
+    if (name.replace(/\/$/, '').split('/').some(part =>
+      ['', '.', '..', 'node_modules', '.git', '.cache', '.npm'].includes(part))) {
+      throw Error('Expected project files outside dependency and cache folders')
+    }
+  }
+  const stage = '/.project-' + crypto.randomUUID()
+  fs.mkdirSync(stage)
+  function unchanged(dir, file) {
+    const name = dir + '/' + file
+    const path = '/home' + name
+    const stat = fs.lstatSync(path, { throwIfNoEntry: false })
+    if (!stat) return !fs.existsSync(stage + name)
+    return stat.isFile() && contentOf(fs, path) === sources[name.slice(1)]
+  }
+  function reuse(dir) {
+    const source = '/home' + dir
+    const target = stage + dir
+    for (const entry of fs.readdirSync(target, { withFileTypes: true })) {
+      if (entry.isDirectory() &&
+          fs.lstatSync(source + '/' + entry.name, { throwIfNoEntry: false })?.isDirectory()) {
+        reuse(dir + '/' + entry.name)
+      }
+    }
+    for (const name of ['.git', '.npm', '.cache', 'node_modules']) {
+      if (!fs.lstatSync(source + '/' + name, { throwIfNoEntry: false })?.isDirectory()) continue
+      if (name === 'node_modules' && !['package.json', 'package-lock.json', 'npm-shrinkwrap.json']
+        .every(file => unchanged(dir, file))) continue
+      fs.renameSync(source + '/' + name, target + '/' + name)
+    }
+  }
+  try {
+    restoreFiles(fs, sources, stage)
+    if (fs.lstatSync('/home', { throwIfNoEntry: false })?.isDirectory()) reuse('')
+    fs.rmSync('/home', { recursive: true, force: true })
+    fs.renameSync(stage, '/home')
+  } catch (error) {
+    fs.rmSync(stage, { recursive: true, force: true })
+    throw error
   }
 }

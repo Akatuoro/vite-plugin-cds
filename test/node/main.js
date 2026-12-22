@@ -2,9 +2,11 @@ import { highlight } from './syntax.js'
 import { createExplorer } from './explorer.js'
 import { compact, showOutput, openEditor, showPreviewPanel, removePreview, scrollOutput } from './workspace.js'
 import { githubParams, importGithub } from './github.js'
-import { projectDialog, projectURL } from './projects.js'
-import { checkpoints, readHash } from './snapshots.js'
-import { openProject } from './storage.js'
+import { projectURL } from './projects.js'
+import { readHash } from './snapshots.js'
+import { openDatabase, openProject } from './storage.js'
+import { openHistory, loadCheckpoint, projectKey, title } from './checkpoints.js'
+import { checkpointControls } from './history.js'
 import { httpFrame } from './http-frame.js'
 import starter from './examples/server.js?raw'
 import { examples } from './examples.js'
@@ -40,7 +42,11 @@ const renameFile = document.querySelector('#rename-file')
 const deleteFile = document.querySelector('#delete-file')
 const stop = document.querySelector('#stop')
 const saveStatus = document.querySelector('#save-status')
-let save = () => {}
+let persist, controls, switching = false
+function save(changes) {
+  persist?.(changes)
+  if (changes.length) controls?.changed(changes)
+}
 let bins = []
 const starterFiles = new Map([
   ['index.js', "console.log('Hello from Node!')\n"],
@@ -74,7 +80,9 @@ function prompt() {
 
 function setBusy(value, label) {
   busy = value
-  document.querySelector('#checkpoints').disabled = document.querySelector('#snapshots').disabled = launchButton.disabled = value
+  controls?.busy(value)
+  document.querySelector('#checkpoints').disabled = !controls || value
+  document.querySelector('#snapshots').disabled = launchButton.disabled = value
   input.disabled = false
   picker.disabled = runExampleButton.disabled = value
   for (const button of document.querySelectorAll('[data-command]')) button.disabled = value
@@ -144,8 +152,9 @@ function selectFile(name) {
   document.querySelector('#breadcrumb').textContent = ['playground', ...parts].join('  ›  ')
   document.querySelector('#current-type').textContent =
     document.querySelector('#file-type').textContent = name ? fileType(name) : ''
-  editor.readOnly = !name || !editable(name)
-  document.querySelector('#editor-mode').textContent = name && editor.readOnly ? 'Read only' : ''
+  const readOnly = !name || !editable(name)
+  editor.readOnly = switching || readOnly
+  document.querySelector('#editor-mode').textContent = name && readOnly ? 'Read only' : ''
   const content = name ? dirty.get(name) ?? files[name] : ''
   const value = typeof content === 'string' ? content : 'Binary file'
   const edited = editor.value !== value
@@ -467,11 +476,56 @@ resetDialog.querySelector('form').onsubmit = async event => {
     for (const button of buttons) button.disabled = false
   }
 }
-projectDialog(() => {
+function capture() {
   const sources = new Map(Object.entries(files).filter(([name]) => !dependency(name)))
   for (const [name, content] of dirty) sources.set(name, content)
-  return { files: sources, active, command: projectCommand.value || projectDefaults(sources, active).command }
-})
+  const custom = projectCommand.value
+  const selection = [editor.selectionStart, editor.selectionEnd]
+  const defaults = projectDefaults(sources, active)
+  return { files: sources, active: active ?? defaults.active, selection, custom, command: custom || defaults.command }
+}
+
+function lock(value, freeze) {
+  switching = value && freeze
+  setBusy(value, value ? 'Checkpoints…' : undefined)
+  editor.readOnly = switching || !active || !editable(active)
+  projectCommand.disabled = resetButton.disabled = value
+}
+
+async function prepare(stopJobs) {
+  if (stopJobs) {
+    clearTimeout(watchTimer)
+    execute.stopAll()
+  } else if (!serverPid() && !execute.watching()) return
+  // Collect pending server writes without sending stale editor text to a watcher.
+  const data = await execute('')
+  syncFiles(data.files)
+}
+
+async function restore(snapshot) {
+  const data = await execute.replace(Object.fromEntries(snapshot.files))
+  if (data.failed) throw Error(data.text)
+  server.reset()
+  preview.hidden = serverHome.hidden = true
+  preview.removeAttribute('src')
+  preview.removeAttribute('srcdoc')
+  removePreview()
+  dirty.clear()
+  files = data.files
+  cwd = data.cwd
+  bins = data.bins
+  document.querySelector('#prompt').textContent = prompt()
+  projectCommand.value = snapshot.custom ?? ''
+  shared.hidden = !projectCommand.value
+  document.querySelector('#welcome').hidden = false
+  listScripts()
+  listFiles('')
+  document.querySelector('[data-command="code src"]').parentElement.hidden = !fileList.some(name => name.startsWith('src/'))
+  if (snapshot.active) selectFile(snapshot.active)
+  if (snapshot.selection) editor.setSelectionRange(...snapshot.selection)
+  openEditor()
+  print('Switched to ' + title(snapshot))
+}
 
 document.querySelector('#open-github').onclick = () => document.querySelector('#github-dialog').showModal()
 const githubInput = document.querySelector('#github-url')
@@ -505,6 +559,9 @@ start()
 
 async function start() {
   setBusy(true, 'Starting')
+  let db, storageError
+  try { db = await openDatabase(starterFiles) }
+  catch (error) { storageError = error }
   if (temporary) {
     saveStatus.hidden = true
     try {
@@ -515,7 +572,7 @@ async function start() {
           status.lastElementChild.textContent = 'Loading ' + done + '/' + total
         })
       } else if (params.has('checkpoint') && !params.has('embed')) {
-        project = await checkpoints('get', params.get('checkpoint'))
+        project = await loadCheckpoint(db, params.get('checkpoint'))
       } else project = await readHash(location.hash)
       if (!project) throw Error('Missing checkpoint')
       dirty = project.files
@@ -526,7 +583,7 @@ async function start() {
       const command = project.command ?? defaults.command
       shared.hidden = defaults.scripted && command === defaults.command && !params.has('command')
       if (!shared.hidden) projectCommand.value = command
-      if (project.name) document.querySelector('h1').textContent = document.title = project.name
+      if (project.name || project.label) document.querySelector('h1').textContent = document.title = title(project)
       resetDialog.querySelector('#reset-description').textContent = 'Discard edits in this tab and reopen the original copy?'
     } catch (error) {
       execute.dispose()
@@ -538,19 +595,36 @@ async function start() {
       return
     }
   } else try {
-    const project = await openProject(starterFiles, saveStatus)
+    const project = await openProject(db, starterFiles, saveStatus)
     dirty = project.files
     files = Object.fromEntries(dirty)
-    save = project.save
+    persist = project.save
     resetProject = project.reset
   } catch {
     resetDialog.querySelector('#reset-description').textContent = 'Storage is unavailable. Reloading will discard changes, installed packages and terminal history in this tab. Saved files cannot be cleared.'
-    saveStatus.textContent = 'Storage unavailable · Changes last until reload'
+    saveStatus.textContent = storageError?.name === 'VersionError' ? storageError.message :
+      'Storage unavailable · Changes last until reload'
   }
   resetButton.disabled = false
   if (!temporary) try { active = sessionStorage.getItem('active-file') } catch {}
+  let checkpoints
+  if (db && (temporary || persist)) try {
+    const key = temporary ? await projectKey(params, location.hash) : 'local'
+    checkpoints = await openHistory(db, key, capture())
+    if (!temporary && checkpoints.current.id) {
+      active ||= checkpoints.current.active
+      projectCommand.value = checkpoints.current.custom
+      shared.hidden = !projectCommand.value
+    }
+  } catch (error) {
+    print('Checkpoints unavailable. ' + error.message, 'error')
+  }
+  controls = checkpointControls(checkpoints, { capture, prepare, restore, lock })
   busy = false
   await run('')
+  if (checkpoints?.current.selection && !checkpoints.modified && active === checkpoints.current.active) {
+    editor.setSelectionRange(...checkpoints.current.selection)
+  }
   if (temporary) openEditor()
   if (!compact.matches && document.activeElement === document.body) input.focus()
   document.querySelector('[data-command="code src"]').parentElement.hidden = !fileList.some(name => name.startsWith('src/'))
