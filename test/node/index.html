@@ -60,11 +60,55 @@
         </button>
       </div>
     </div>
-    <h1>playground</h1>
+    <h1><button id="session-menu" popovertarget="sessions" aria-label="Sessions" disabled>
+      <span>playground</span>
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 5.5 5 5 5-5"/></svg>
+    </button></h1>
     <button class="phone" id="current-file" title="Show code"><span id="current-type"></span><span id="current-name">playground</span></button>
     <span id="save-status" aria-live="polite">Opening project…</span>
     <span id="status" role="status"><i></i><span>Starting</span></span>
   </header>
+  <div id="sessions" popover>
+    <div class="point-heading">Sessions <span id="offline-state">Saved in this browser</span></div>
+    <button id="new-session"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v12M2 8h12"/></svg>New session</button>
+    <button id="import-session"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 11V2M4 6l4-4 4 4M2 10v4h12v-4"/></svg>Import session…</button>
+    <input id="session-file" type="file" accept=".node-session" hidden>
+    <button id="keep-session" hidden>Keep as session</button>
+    <div id="session-list"></div>
+    <p id="site-usage" hidden></p>
+    <p role="alert"></p>
+  </div>
+  <dialog id="session-dialog" aria-labelledby="session-title">
+    <form method="dialog">
+      <h2 id="session-title"></h2>
+      <section id="session-details">
+        <dl>
+          <dt>Working files</dt><dd id="session-files"></dd>
+          <dt>Home directory</dt><dd id="session-home"></dd>
+          <dt id="session-history-label">Checkpoint history</dt><dd id="session-history"></dd>
+          <dt>Compressed npm installs</dt><dd id="session-packages"></dd>
+          <dt>Total</dt><dd id="session-total"></dd>
+        </dl>
+        <p id="session-shared"></p>
+        <button type="button" id="duplicate-session">Duplicate session</button>
+        <fieldset>
+          <legend>Portable bundle</legend>
+          <p>Includes project files and checkpoint history. Your home directory stays in this browser. Check project files for secrets before sharing.</p>
+          <label><input id="include-installations" type="checkbox" checked> Include npm installations</label>
+          <button type="button" id="export-session">Download session</button>
+        </fieldset>
+        <button type="button" id="delete-session">Delete session…</button>
+      </section>
+      <p id="session-confirmation" hidden></p>
+      <p id="session-message" aria-live="polite"></p>
+      <p role="alert"></p>
+      <div>
+        <button id="cancel-session" autofocus>Close</button>
+        <button id="confirm-delete-session" class="primary danger" type="button" hidden>Delete session</button>
+        <button id="confirm-import-session" class="primary" type="button" hidden>Import session</button>
+      </div>
+    </form>
+  </dialog>
   <div id="point-history" popover>
     <div class="point-heading">Checkpoints <span>Saved in this browser</span></div>
     <div id="point-list"></div>
@@ -72,7 +116,9 @@
   </div>
   <div id="point-notice" role="status" hidden></div>
   <div id="project-menu" popover>
+    <button id="open-sessions" disabled>Switch session…</button>
     <button id="open-editor">Open editor</button>
+    <button id="open-tools">Developer tools</button>
     <hr>
     <details id="examples">
       <summary>Examples</summary>
@@ -81,18 +127,38 @@
       <button id="run-example" class="primary" disabled>Run example</button>
     </details>
     <button id="open-github">Open from GitHub…</button>
+    <button id="open-npm">Try an npm package…</button>
+    <button id="open-report">Open report file… ↗</button>
     <hr>
     <button id="snapshots" disabled>Share…</button>
+    <button id="report-bug" disabled>Bug report…</button>
     <button id="checkpoints" disabled>Checkpoints…</button>
     <hr>
     <button id="reset-playground" disabled>Reset playground…</button>
   </div>
+  <!-- Experimental bug report import UI. The file picker and review flow can change. -->
+  <dialog id="report-dialog" aria-labelledby="report-dialog-title">
+    <form method="dialog">
+      <h2 id="report-dialog-title">Open a bug report</h2>
+      <p>Choose a Node Playground JSON attachment. You can review the files and command before running anything.</p>
+      <input id="report-file" type="file" accept=".json,application/json" aria-label="Report file">
+      <p role="alert"></p>
+      <button type="button" class="primary" id="example-report">Try example report</button>
+      <a href="/">Open playground</a>
+    </form>
+  </dialog>
   <dialog id="github-dialog" aria-labelledby="github-title">
     <form method="dialog">
       <h2 id="github-title">Open from GitHub</h2>
       <label for="github-url">Public repository, folder or Gist URL</label>
       <input id="github-url" type="url" placeholder="https://github.com/owner/repo" spellcheck="false" autofocus>
       <p id="github-hint" role="alert"></p>
+      <details id="source-badge" hidden>
+        <summary>README badge</summary>
+        <img src="/playground/run-in-browser.svg" alt="Run in browser" width="136" height="24">
+        <input aria-label="Badge Markdown" readonly>
+        <button type="button" id="copy-badge">Copy Markdown</button>
+      </details>
       <div>
         <button formnovalidate>Cancel</button>
         <a id="github-link" target="_blank" rel="noopener">Open project in new tab ↗</a>
@@ -119,6 +185,7 @@
     <section class="editor-panel" aria-label="Editor" hidden>
       <div class="panel-heading editor-heading">
         <div class="editor-tab"><span id="file-type" aria-hidden="true">JS</span><h2 id="filename">index.js</h2></div>
+        <button id="run-request" hidden title="Send request at cursor (Ctrl/⌘ + Enter)">Send request</button>
         <div class="file-actions">
           <span id="editor-mode"></span>
           <button popovertarget="actions" aria-label="File actions" title="File actions">•••</button>
@@ -151,11 +218,99 @@
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 7 8 2l6 5v7H10V9H6v5H2Z"/></svg>
         </button>
         <span id="build-stats" aria-live="polite"></span>
+        <button id="toggle-tools" type="button" aria-controls="tool-tabs" aria-expanded="false" aria-label="Show developer tools" title="Show developer tools">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="2" width="14" height="12" rx="2"/><path d="M1 6h14M6 2v4m4-4v4"/></svg>
+        </button>
         <button id="close-preview" aria-label="Close preview" title="Close preview">×</button>
       </div>
-      <div class="preview-body">
-        <iframe title="Preview" sandbox="allow-scripts" hidden></iframe>
+      <div id="tool-tabs" role="group" aria-label="Developer tools" hidden>
+        <button data-tool="browser" aria-pressed="true">Browser</button>
+        <button data-tool="http" aria-pressed="false">HTTP</button>
+        <button data-tool="database" aria-pressed="false">Database</button>
+        <button data-tool="network" aria-pressed="false">Network</button>
       </div>
+      <div id="browser-view" class="preview-body">
+        <iframe title="Preview" sandbox="allow-scripts" hidden></iframe>
+        <p>Start a server to see its preview.</p>
+      </div>
+      <section id="http-view" class="tool-view" aria-label="HTTP client" hidden>
+        <form id="http-form">
+          <div class="tool-row">
+            <select id="http-method" aria-label="HTTP method">
+              <option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option>
+              <option>DELETE</option><option>HEAD</option><option>OPTIONS</option>
+            </select>
+            <input id="http-url" aria-label="Request URL" placeholder="/books?limit=10" value="/" required autocomplete="off" spellcheck="false">
+            <button id="http-send" class="primary">Send</button>
+          </div>
+          <div class="tool-row">
+            <select id="http-port" aria-label="Server port"></select>
+            <button type="button" id="http-save" title="Save request as a new project file">Save .http</button>
+            <button type="button" id="http-report">Bug report…</button>
+          </div>
+          <details id="request-headers">
+            <summary>Headers</summary>
+            <textarea id="http-headers" aria-label="Request headers" rows="3" placeholder="Accept: application/json" spellcheck="false"></textarea>
+          </details>
+          <details id="request-body">
+            <summary>Body</summary>
+            <textarea id="http-body" aria-label="Request body" rows="4" placeholder="Request body" spellcheck="false"></textarea>
+          </details>
+        </form>
+        <p id="http-message" role="status">Send a request to a sandbox server or open a .http file in the editor.</p>
+        <section id="http-result" hidden>
+          <div class="tool-row">
+            <strong id="http-status"></strong>
+            <span id="http-timing"></span>
+            <button id="http-format">Raw</button>
+          </div>
+          <details><summary>Response headers</summary><pre id="http-response-headers"></pre></details>
+          <pre id="http-response" aria-label="Response body" tabindex="0"></pre>
+        </section>
+      </section>
+      <section id="database-view" class="tool-view" aria-label="Database explorer" hidden>
+        <div class="tool-row">
+          <select id="db-source" aria-label="SQLite database"></select>
+          <button id="db-refresh">Refresh</button>
+        </div>
+        <div class="tool-row">
+          <select id="db-table" aria-label="Table or view"></select>
+          <button id="db-save" title="Save a copy in the project">Save .sqlite</button>
+          <button id="db-download" title="Download SQLite file">Download</button>
+        </div>
+        <p id="db-scope"></p>
+        <details id="db-editor">
+          <summary>SQL editor</summary>
+          <textarea id="db-sql" rows="4" aria-label="SQL query" spellcheck="false" placeholder="SELECT * FROM books"></textarea>
+          <div class="tool-row"><span>Ctrl/⌘ + Enter</span><button id="db-run" class="primary">Run SQL</button></div>
+        </details>
+        <div class="tool-row">
+          <p id="db-message" role="status"></p>
+          <button id="db-prev" hidden>Previous</button><button id="db-next" hidden>Next</button>
+        </div>
+        <div id="db-data" tabindex="0"><table></table></div>
+      </section>
+      <section id="network-view" class="tool-view" aria-label="Network inspector" hidden>
+        <div class="tool-row">
+          <input type="search" id="network-filter" aria-label="Filter requests" placeholder="Filter by URL, method or status">
+          <button id="network-record" aria-pressed="true">Pause</button>
+          <button id="network-clear">Clear</button>
+        </div>
+        <p id="network-message">Waiting for requests from the preview or HTTP client.</p>
+        <div id="network-list" aria-label="Captured requests"></div>
+        <section id="network-detail" hidden>
+          <div class="tool-row">
+            <strong id="network-status"></strong>
+            <button id="network-edit">Open in HTTP</button>
+            <button id="network-replay">Replay</button>
+          </div>
+          <pre id="network-url"></pre>
+          <details><summary>Request headers</summary><pre id="network-headers"></pre></details>
+          <details><summary>Request body</summary><pre id="network-body"></pre></details>
+          <details><summary>Response headers</summary><pre id="network-fields"></pre></details>
+          <details open><summary>Response body</summary><pre id="network-response"></pre></details>
+        </section>
+      </section>
     </section>
   </main>
   <footer>
@@ -174,18 +329,27 @@
       <div id="welcome">
         <h2><img src="/playground/node.svg" alt="" width="34" height="34">Node Playground</h2>
         <p id="temporary" hidden>Temporary copy · Review before running</p>
+        <section id="reproduction" hidden>
+          <strong id="issue-title"></strong>
+          <p id="issue-observed"></p>
+          <pre id="issue-request" hidden></pre>
+          <p id="issue-expected"></p>
+          <p id="issue-setup" hidden aria-live="polite"></p>
+        </section>
+        <section id="shared" hidden>
+          <input aria-label="Project command" spellcheck="false" maxlength="2048">
+          <button disabled>Run project</button>
+        </section>
+        <pre id="issue-result" role="status" hidden></pre>
         <div><button data-command="code .">code .</button> Open the editor
           <div class="hint"><button data-command="code src">code src</button> Open a folder</div>
           <div class="hint" id="scripts"></div>
           <button data-command="help">help</button> List commands
         </div>
-        <section id="shared" hidden>
-          <input aria-label="Project command" spellcheck="false" maxlength="2048">
-          <button disabled>Run project</button>
-        </section>
       </div>
       <div role="log" tabindex="0" aria-label="Command output"></div>
-      <form><span id="prompt" aria-hidden="true">~/ $</span><input aria-label="Terminal" autocorrect="off" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" disabled><button type="submit" class="phone" aria-label="Submit command" title="Submit command"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M14 3v7H2m4-4-4 4 4 4"/></svg></button></form>
+      <button id="restore-install" type="button" hidden></button>
+      <form><span id="prompt" aria-hidden="true">/workspace/ $</span><input aria-label="Terminal" autocorrect="off" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" disabled><button type="submit" class="phone" aria-label="Submit command" title="Submit command"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M14 3v7H2m4-4-4 4 4 4"/></svg></button></form>
     </div>
   </footer>
   <div id="tree-menu" popover>
@@ -196,21 +360,50 @@
     <button data-action="terminal">Open in terminal</button>
     <button data-action="delete">Delete</button>
   </div>
+  <!-- Experimental UI. The Bug report and Checkpoints panels are crowded and open to redesign. -->
   <dialog id="projects" aria-label="Project snapshots">
     <form method="dialog">
       <div class="tabs">
         <button type="button" id="share-tab">Share</button>
+        <button type="button" id="report-tab">Bug report</button>
         <button type="button" id="history-tab">Checkpoints</button>
         <button aria-label="Close snapshots" title="Close snapshots">×</button>
       </div>
-      <label>Run command from /home<input id="launch" maxlength="2048" spellcheck="false" autocomplete="off"></label>
+      <label>Run command from /workspace<input id="launch" maxlength="2048" spellcheck="false" autocomplete="off"></label>
       <section id="sharing">
         <p id="share-source" hidden></p>
-        <p>Anyone with the link can read the command and selected files. Check for secrets before sharing.</p>
+        <section id="report-fields" hidden>
+          <label id="setup-field" hidden>
+            <input id="install-once" type="checkbox" checked> Install dependencies once per browser
+            <small id="setup-hint"></small>
+          </label>
+          <label>Report title<input id="report-title" maxlength="140" placeholder="Updating a book returns the wrong status"></label>
+          <label>Observed result<textarea id="observed" maxlength="4096" rows="2" placeholder="What happened?"></textarea></label>
+          <label>HTTP request (optional)<textarea id="report-request" spellcheck="false" rows="3" maxlength="16384" placeholder="GET /books"></textarea></label>
+          <div>
+            <label id="status-field" hidden>Expected status<input id="expected-status" type="number" min="100" max="599" placeholder="2xx"></label>
+            <label id="exit-field">Expected exit code<input id="expected-exit" type="number" min="0" max="255" placeholder="0"></label>
+            <label>Expected text (optional)<input id="expected" maxlength="2048" placeholder="Text the command should print"></label>
+          </div>
+          <p id="report-help"></p>
+        </section>
+        <p>The link contains the command, report and selected files. Anyone with the link can read them. Check for secrets.</p>
         <details><summary></summary><section id="included"></section></details>
-        <div><button type="button" id="embed">Create embed</button><button type="button" class="primary" id="link">Create link</button></div>
-        <label hidden>Share result<input readonly id="result"></label>
-        <button type="button" id="copy" hidden>Copy</button>
+        <p id="lock-option" hidden><button type="button" id="toggle-lock"></button> <span></span></p>
+        <div class="share-actions">
+          <button type="button" id="badge">README badge</button>
+          <button type="button" id="embed">Create embed</button>
+          <button type="button" id="download-report" hidden>Download JSON</button>
+          <button type="button" class="primary" id="link">Create link</button>
+        </div>
+        <section id="share-result" hidden>
+          <label>Share result<input readonly id="result" spellcheck="false"></label>
+          <div>
+            <p id="link-size"></p>
+            <a id="open-link" rel="noopener noreferrer" target="_blank">Open link ↗</a>
+            <button type="button" class="primary" id="copy">Copy</button>
+          </div>
+        </section>
       </section>
       <section id="timeline" hidden>
         <p>Use + in the header to save instantly. Switch checkpoints there, or compare versions and open a separate copy here.</p>
@@ -229,6 +422,15 @@
     <input aria-label="Find file" placeholder="Find file by name or path…" autocomplete="off" spellcheck="false">
     <div id="matches"></div>
   </dialog>
+  <dialog id="db-edit" aria-labelledby="db-caption">
+    <form method="dialog">
+      <h2 id="db-caption"></h2>
+      <label>Value<textarea rows="4" id="db-value" spellcheck="false"></textarea></label>
+      <label><input id="db-null" type="checkbox"> Set to NULL</label>
+      <p role="alert"></p>
+      <div><button value="cancel">Cancel</button><button class="primary" value="save">Apply edit</button></div>
+    </form>
+  </dialog>
   <dialog id="file-dialog" aria-label="Confirm deletion">
     <form method="dialog">
       <h2>Confirm deletion</h2>
@@ -239,7 +441,7 @@
   <dialog id="reset-dialog" aria-labelledby="reset-title" aria-describedby="reset-description">
     <form method="dialog">
       <h2 id="reset-title">Reset playground?</h2>
-      <p id="reset-description">This permanently replaces your saved project with the starter files across tabs in this browser. Running processes, installed packages and terminal history will be cleared in this tab.</p>
+      <p id="reset-description">Replace this session’s files with the starter files? This stops running processes and clears the home directory, installed packages and terminal history. Checkpoints and other sessions are kept.</p>
       <p role="alert"></p>
       <div><button value="cancel" autofocus>Cancel</button><button class="primary danger" value="reset">Reset playground</button></div>
     </form>

@@ -1,4 +1,5 @@
 import { compact, openEditor, focusTerminal, setCollapsed } from './workspace.js'
+import { projectRoot } from '../../node/runtime/project-paths.js'
 
 const parent = path => path.slice(0, Math.max(0, path.lastIndexOf('/')))
 const base = path => path.slice(path.lastIndexOf('/') + 1)
@@ -11,11 +12,11 @@ function element(tag, text) {
   return node
 }
 
-export function createExplorer({ selectFile, changeFile, run, dependency, fileType, isBusy, active }) {
+export function createExplorer({ selectFile, changeFile, run, dependency, fileType, isBusy, active, folderKey }) {
   const nav = document.querySelector('nav')
   const tree = document.querySelector('#project-files')
   const error = document.querySelector('#file-error')
-  const editor = document.querySelector('textarea')
+  const editor = document.querySelector('.source textarea')
   const menu = document.querySelector('#tree-menu')
   const dialog = document.querySelector('#file-dialog')
   const finder = document.querySelector('#finder')
@@ -25,10 +26,10 @@ export function createExplorer({ selectFile, changeFile, run, dependency, fileTy
   const populateFolder = new WeakMap()
   let root, names = [], selected, editing, dragged, target
   let expanded = new Map()
-  try { expanded = new Map(JSON.parse(localStorage.getItem('explorer-folders'))) } catch {}
+  try { expanded = new Map(JSON.parse(localStorage.getItem(folderKey))) } catch {}
 
   function saveExpansion() {
-    try { localStorage.setItem('explorer-folders', JSON.stringify([...expanded])) } catch {}
+    try { localStorage.setItem(folderKey, JSON.stringify([...expanded])) } catch {}
   }
 
   function folder(row) {
@@ -248,10 +249,10 @@ export function createExplorer({ selectFile, changeFile, run, dependency, fileTy
           if (action === 'file' || action === 'folder') edit(dir, action === 'folder')
           if (action === 'rename') edit(parent(path), folder(row), path)
           if (action === 'delete') remove(path, folder(row))
-          if (action === 'copy') await navigator.clipboard.writeText(join('/home', path))
+          if (action === 'copy') await navigator.clipboard.writeText(join(projectRoot, path))
           if (action === 'terminal') {
             focusTerminal()
-            await run("cd '" + join('/home', dir).replaceAll("'", "'\\''") + "'")
+            await run("cd '" + join(projectRoot, dir).replaceAll("'", "'\\''") + "'")
           }
         } catch (reason) { error.textContent = reason.message }
       }

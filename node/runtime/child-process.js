@@ -166,7 +166,8 @@ export function childProcess(proc, checkIdle, mailbox, onReady) {
   }
 
   function shellArgs(command, options) {
-    const commands = parse(command, options?.env ?? proc.env)
+    const cwd = path.resolve(proc.cwd(), options?.cwd ?? '.')
+    const commands = parse(command, { ...(options?.env ?? proc.env), PWD: cwd })
     if (commands.length === 1 && !commands[0].redirects.length) {
       const [file, ...args] = commands[0].argv
       return [file, args]

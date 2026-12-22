@@ -13,6 +13,7 @@
     onmessage = null
     try {
       if (!crossOriginIsolated) throw Error('Vite requires a cross-origin isolated frame')
+      control.postMessage({ connected: true })
       const channel = new MessageChannel()
       let state, bytes
       disk.onmessage = ({ data: { size, revision, type, length, chunk } }) => {

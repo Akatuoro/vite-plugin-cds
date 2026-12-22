@@ -1,4 +1,18 @@
-# Git checkpoint experiment
+# Checkpoint timing
+
+## Playground workflow
+
+From the repository root, run the production browser benchmark with the workspace dependencies and Playwright Chromium installed.
+
+```sh
+PLAYGROUND_BUILD=1 npm test -w node-playground -- -c bench --reporter=list
+```
+
+In a fresh browser context this creates the CAP tiny sample, checkpoints it, adds the React catalog, installs dependencies and starts watch. It measures the first checkpoint, the first switch away (including a draft and stopping the server) and the first switch back. Five warm switches in each direction and five warm saves follow. The final watch command checks that the catalog can start again.
+
+Times are milliseconds from the in-page button click until the playground reports Ready. They include Git, IndexedDB, filesystem replacement and editor updates. Installation and server startup run separately. Treat the results as local measurements, since browser, hardware and dependency versions affect them.
+
+## In-memory Git experiment
 
 Run from the repository root with the workspace dependencies and Playwright Chromium installed.
 Use a clean checkout. The runner reads all regular files except Git metadata into a fresh browser page.

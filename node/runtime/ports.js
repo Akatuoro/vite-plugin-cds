@@ -1,6 +1,7 @@
 import { createFetchBridge } from './fetch-bridge.js'
+import { observeRequest } from './traffic.js'
 
-export function createPortRegistry(onChange = () => {}, fetchOrigins) {
+export function createPortRegistry(onChange = () => {}, fetchOrigins, onNetwork) {
   const serveFetch = createFetchBridge(fetchOrigins)
   const ports = new Map()
   const channels = new Map()
@@ -19,7 +20,15 @@ export function createPortRegistry(onChange = () => {}, fetchOrigins) {
     return { port }
   }
 
-  async function request(port, request, token) {
+  async function request(port, request, token, signal) {
+    signal?.throwIfAborted()
+    const complete = onNetwork && observeRequest(onNetwork, port, request, signal ? 'HTTP' : 'Browser')
+    const response = await deliver(port, request, token, signal)
+    complete?.(response)
+    return response
+  }
+
+  async function deliver(port, request, token, signal) {
     const binding = ports.get(port)
     if (token !== undefined && token !== binding?.token) {
       return { status: 410, body: 'Preview session ended' }
@@ -30,14 +39,17 @@ export function createPortRegistry(onChange = () => {}, fetchOrigins) {
       const { port1, port2 } = new MessageChannel()
       // A handler may never end its response. Bound the lifetime of its reply port.
       const timeout = setTimeout(() => finish({ error: 'ETIMEDOUT' }), 15000)
+      const abort = () => finish({ error: 'ABORT_ERR' })
       const finish = response => {
         clearTimeout(timeout)
+        signal?.removeEventListener('abort', abort)
         binding.pending.delete(finish)
         if (response.error) port1.postMessage('abort')
         port1.close()
         resolve(response)
       }
       binding.pending.add(finish)
+      signal?.addEventListener('abort', abort, { once: true })
       port1.onmessage = ({ data }) => finish(data)
       try {
         binding.channel.postMessage({ type: 'incoming', port, request }, [port2])

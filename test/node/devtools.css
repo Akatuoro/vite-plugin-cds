@@ -1,0 +1,114 @@
+#toggle-tools svg { margin: auto }
+#toggle-tools[aria-expanded=true] { color: var(--accent); background: var(--selected) }
+#tool-tabs {
+  display: flex;
+  gap: 5px;
+  flex: none;
+  padding: 3px 8px 0;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--line);
+  background: #161619;
+}
+#tool-tabs button {
+  min-width: max-content;
+  font: 500 12px var(--sans);
+  padding: 6px min(8px, 2%) 8px;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+}
+#tool-tabs [aria-pressed=true] { border-color: var(--accent); color: var(--accent) }
+#browser-view p { padding: 18px; font-size: 13px; color: var(--muted) }
+#browser-view:has(iframe[hidden]) { background: var(--panel) }
+#browser-view iframe:not([hidden]) + p { display: none }
+.tool-view {
+  flex: 1;
+  overflow: auto;
+  gap: 12px;
+  padding: 12px;
+  font: 12px/1.6 var(--sans);
+  background: var(--panel);
+}
+.tool-view > * { flex-shrink: 0 }
+.tool-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap }
+.tool-view :is(input, select, textarea) {
+  padding: 7px;
+  border: 1px solid #38383e;
+  border-radius: 6px;
+  background: var(--canvas);
+  font: 12px/1.45 var(--mono);
+  max-width: 100%;
+}
+.tool-view textarea { width: 100%; display: block; resize: vertical }
+.tool-view pre {
+  padding: 10px;
+  margin: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-radius: 6px;
+  font: 12px/1.55 var(--mono);
+  background: var(--canvas);
+}
+.tool-view p:not(.error), .tool-row span { color: var(--muted) }
+.tool-view summary { font-size: 12px; padding-left: 4px }
+.tool-view .primary { padding: 8px 12px; font-size: 12px }
+.tool-view .primary:hover:enabled { color: #201433; background: #dacdff }
+.tool-view button:not(.primary) { color: var(--accent); font-weight: 500 }
+#http-form { display: grid; gap: 6px }
+#http-url { flex: 1 1 80px }
+#http-port { margin-right: auto }
+#http-result { border-top: 1px solid var(--line); padding-top: 10px; gap: 5px }
+#http-result .tool-row { min-height: 28px }
+#http-status:not(.error) { color: #94dfc8 }
+#http-status { font: 600 13px var(--mono) }
+#http-format { margin-left: auto }
+#http-message:empty { display: none }
+#run-request { color: var(--accent) }
+#database-view select, #db-editor .tool-row span, #db-message { flex: 1 1 100px }
+#db-editor .tool-row { padding-top: 6px }
+#db-data { min-height: 100px; overflow: auto; flex: 1; background: var(--canvas); border-radius: 6px }
+#db-data:has(table:empty) { display: none }
+#db-data table { width: 100%; border-spacing: 0; font: 12px/1.6 var(--mono) }
+#db-data :is(th, td) {
+  text-align: left;
+  white-space: nowrap;
+  border: solid var(--line);
+  border-width: 0 1px 1px 0;
+  padding: 5px 9px;
+  max-width: 290px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#db-data th { color: var(--accent); background: var(--selected); position: sticky; top: 0 }
+#db-data td:has(button) { padding: 0 }
+#db-data td button { display: block; width: 100%; text-align: left; color: var(--text); overflow: hidden; text-overflow: ellipsis; padding: 5px 9px }
+#db-data td .null, #db-data td.null { font-style: italic; color: var(--muted) }
+#db-data td button:hover { color: var(--accent) }
+#db-edit { width: 370px; overflow-wrap: anywhere }
+#db-null { width: auto }
+#db-edit [role=alert] { color: #ffa9a3 }
+#network-filter, #network-status { flex: 1 1 115px }
+#network-list { overflow: auto; max-height: 36%; border-radius: 6px; background: var(--canvas) }
+#network-list button {
+  display: grid;
+  grid-template-columns: 3ch 7ch 1fr auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 9px;
+  text-align: left;
+  font: 12px var(--mono);
+}
+#network-list [aria-pressed=true] { background: var(--selected) }
+#network-list span:first-child { color: #94dfc8 }
+#network-list .failed span:first-child { color: #ffa9a3 }
+#network-list span:nth-child(3) { color: var(--text); overflow: hidden; text-overflow: ellipsis }
+#network-list span:last-child { color: var(--muted) }
+#network-status { color: var(--muted); font-weight: 400 }
+#network-detail pre { max-height: 40dvh }
+@media (max-width: 760px) {
+  #tool-tabs { gap: 2px }
+  #tool-tabs button { flex: 1; min-height: 38px; padding-inline: 5px }
+  .tool-view :is(input, textarea) { font-size: 16px }
+  .tool-view button { min-height: 36px }
+}

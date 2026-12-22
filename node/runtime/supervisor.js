@@ -1,11 +1,13 @@
 import { createMailbox, syncControl } from './sync-process.js'
 import { signalName } from './signals.js'
 import { inline, launch } from './launch.js'
+import { databaseClient } from './databases.js'
 
 // A job is a root process. Keep foreground processes visible to their own
 // children too, before the terminal has handed the job to the background.
 export function createProcessTable() {
   const live = new Map()
+  const databases = new Set()
   let nextPid = 1
 
   function add(entry, parent) {
@@ -17,6 +19,7 @@ export function createProcessTable() {
 
   function remove(process, restart) {
     if (!live.delete(process.pid)) return false
+    for (const db of databases) if (db.pid === process.pid) db.close()
     live.get(process.ppid)?.children.delete(process)
     for (const child of process.children) child.force(restart)
     process.children.clear()
@@ -63,7 +66,7 @@ export function createProcessTable() {
     for (const process of live.values()) if (!process.ppid) process.force(false)
   }
 
-  return { add, remove, list, signal, stop, dispose, jobs: () => [...live.values()].filter(process => process.background) }
+  return { add, remove, list, signal, stop, dispose, databases, jobs: () => [...live.values()].filter(process => process.background) }
 }
 
 // Processes share the terminal job's preview identity. Each one owns its
@@ -99,6 +102,11 @@ export function supervise({ runtime, worker, registry, owner, processes, output,
     registry.attach(network.port1, owner, () => shutdownRequested && !process.stopping && owner.watch)
     let stopped = false
     const stop = launch(runtime, worker, { ...task, pid, ppid, signals: signals.port2, disk: disk.port2, networkPort: network.port2 }, result => {
+      if (typeof result.database === 'string' && result.channel instanceof MessagePort) {
+        if (!task.sqlite?.inspect || stopped) return result.channel.close()
+        processes.databases.add(databaseClient(result.channel, result.database, pid, db => processes.databases.delete(db)))
+        return
+      }
       if (task.entry === '/bin/rolldown' && result.preview !== undefined) {
         owner.build = { preview: result.preview, stats: result.stats }
       }

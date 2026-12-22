@@ -1,7 +1,55 @@
 import { expect, run, editorTest as test } from './registry.js'
 
+test('switch back to a tiny sample and forward to a ready-to-watch React app', async ({ page }) => {
+  test.setTimeout(240000)
+  await expect(await run(page, 'npm install -g @sap/cds-dk@10.2.1')).toContainText('added')
+  await expect(await run(page, 'cds init bookshop')).toContainText('Successfully initialized')
+  await run(page, 'cd bookshop')
+  await expect(await run(page, 'cds add nodejs,tiny-sample')).toContainText('Successfully added')
+  await page.click('#point-add')
+  await expect(await run(page, 'cds add react --into catalog')).toContainText('Successfully added')
+  await expect(await run(page, 'npm i', 100000)).toContainText('added')
+  const watch = async () => {
+    await expect(await run(page, 'cds w')).toContainText('Vite preview at /catalog/')
+    const preview = page.frameLocator('iframe[title="Preview"]')
+    await expect(preview.locator('#webapps')).toBeVisible()
+    const home = await page.locator('iframe[title="Preview"]').getAttribute('src')
+    const app = await page.context().newPage()
+    await app.goto(new URL('/catalog/', home).href)
+    await expect(app.getByText('Wuthering Heights')).toBeVisible()
+    await app.close()
+  }
+  await watch()
+  // Keep the preview host available, but don't permit another install.
+  const downloads = []
+  await page.route('https://registry.npmjs.org/**', route => {
+    downloads.push(route.request().url())
+    return route.fulfill({ status: 404, headers: { 'Access-Control-Allow-Origin': '*' } })
+  })
+  await page.click('#point-back')
+  await expect(await run(page, 'pwd')).toHaveText('/workspace/bookshop')
+  await expect(await run(page, 'ls')).not.toContainText('node_modules')
+  await expect(page.locator('#origins a')).toHaveCount(0)
+  // The initial project predates both Bookshop and npm install -g.
+  await page.click('#point-back')
+  await expect(await run(page, 'pwd')).toHaveText('/workspace')
+  await expect(await run(page, 'command -v cds')).toContainText('/usr/local/lib/node_modules/@sap/cds-dk/')
+  await page.click('#point-forward')
+  await expect(await run(page, 'pwd')).toHaveText('/workspace/bookshop')
+  await page.click('#point-forward')
+  await expect(await run(page, 'pwd')).toHaveText('/workspace/bookshop')
+  await expect(page.locator('#restore-install')).toBeHidden()
+  await watch()
+  expect(downloads).toEqual([])
+  await page.unroute('https://registry.npmjs.org/**')
+  await page.reload()
+  await expect(await run(page, 'pwd')).toHaveText('/workspace/bookshop')
+  await expect(page.locator('#restore-install')).toBeHidden()
+  await watch()
+})
+
 test('cds w shares the CAP origin and preserves React state across JSX and CSS edits', async ({ page }) => {
-  test.setTimeout(90000)
+  test.setTimeout(160000)
   await page.click('[popovertarget=project-menu]')
   await page.click('#examples summary')
   await page.getByLabel('Example', { exact: true }).selectOption('cap')
@@ -10,7 +58,7 @@ test('cds w shares the CAP origin and preserves React state across JSX and CSS e
   await expect(preview.locator('#webapps')).toBeVisible({ timeout: 60000 })
   await page.getByRole('button', { name: /Stop server/ }).click()
   await expect(await run(page, 'cds add react --into catalog')).toContainText('Successfully added')
-  await expect(await run(page, 'npm install')).toContainText('added')
+  await expect(await run(page, 'npm install', 100000)).toContainText('added')
 
   const editor = page.getByLabel('Source code')
   const open = name => page.getByRole('button', { name: 'bookshop/' + name, exact: true }).click()
@@ -78,7 +126,7 @@ test('cds watch restarts CAP and recovers from a broken model', async ({ page })
 })
 
 test('a saved bookshop restores Vite before switching to watch', async ({ page }) => {
-  test.setTimeout(90000)
+  test.setTimeout(180000)
   const bookshop = async () => {
     await page.click('[popovertarget=project-menu]')
     await page.click('#examples summary')
@@ -91,7 +139,7 @@ test('a saved bookshop restores Vite before switching to watch', async ({ page }
   await run(page, 'cds add react --into catalog')
   await expect(await run(page, 'cds w')).toContainText('package "vite" is not installed')
   await page.getByRole('button', { name: /Stop server/ }).click()
-  await expect(await run(page, 'npm install')).toContainText('added')
+  await expect(await run(page, 'npm install', 100000)).toContainText('added')
   await page.reload()
   await bookshop()
   const pid = await page.locator('#origins a').first().getAttribute('data-pid')

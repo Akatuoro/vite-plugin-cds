@@ -14,7 +14,10 @@
         if (data?.type === 'preview-request' || data?.type === 'preview-hot' || data?.type === 'preview-socket') channel.postMessage(data, ports)
       })
       const sw = navigator.serviceWorker
-      if (!sw.controller || navigator.onLine) await sw.register('/preview-sw.js')
+      if (!sw.controller || navigator.onLine) {
+        try { await sw.register('/preview-sw.js') }
+        catch (error) { if (!sw.controller) throw error }
+      }
       await sw.ready
       if (!sw.controller) await new Promise(resolve => sw.addEventListener('controllerchange', resolve, { once: true }))
       channel.postMessage({ ready: true })

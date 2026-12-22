@@ -1,6 +1,6 @@
 // Only one shell command owns the worker at a time. A command chain can
 // launch several jobs, all sharing the same interruption signal.
-export function createCommandQueue(worker, { execute, onFiles, onDispose }) {
+export function createCommandQueue(worker, { execute, onFiles, onHome, onDispose }) {
   let queue = Promise.resolve()
   let pending
   let failure
@@ -37,11 +37,16 @@ export function createCommandQueue(worker, { execute, onFiles, onDispose }) {
   }
   worker.onerror = event => dispose(Error(event.message || 'Runtime worker stopped'))
   worker.onmessage = async ({ data }) => {
+    if (data.home) onHome?.(data.home, Boolean(data.changed))
+    delete data.home
     if (data.files || data.updates) {
       data.files = snapshot(data)
       delete data.updates
     }
-    if (data.changed) return onFiles?.(data.files)
+    if (data.changed) {
+      if (data.files) onFiles?.(data.files)
+      return
+    }
     if (!data.execute) {
       pending.resolve(pending.controller.signal.aborted ? { files: data.files, cwd: data.cwd, bins: data.bins, text: '^C', failed: true } : data)
       pending = undefined

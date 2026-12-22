@@ -1,7 +1,7 @@
 import { expect, run, editorTest as test } from './registry.js'
 
 test('add React to bookshop', async ({ page }) => {
-  test.setTimeout(90000)
+  test.setTimeout(160000)
   await page.click('[popovertarget=project-menu]')
   await page.click('#examples summary')
   await page.getByLabel('Example', { exact: true }).selectOption('cap')
@@ -9,7 +9,7 @@ test('add React to bookshop', async ({ page }) => {
   const preview = page.frameLocator('iframe[title="Preview"]')
   await expect(preview.locator('#webapps')).toBeVisible({ timeout: 60000 })
   await expect(await run(page, 'cds add react --into catalog')).toContainText('Successfully added')
-  await expect(await run(page, 'npm install')).toContainText('added')
+  await expect(await run(page, 'npm install', 100000)).toContainText('added')
   await run(page, 'npm run dev -w catalog')
   await expect(preview.getByRole('heading', { name: 'Books' })).toBeVisible()
   await expect(preview.getByText('Wuthering Heights')).toBeVisible()

@@ -12,14 +12,42 @@ import * as streamConsumers from '../polyfills/stream/consumers.js'
 import * as streamPromises from '../polyfills/stream/promises.js'
 import { runtimeModulePaths } from '../resolve.js'
 import { builtins as core } from './common.js'
+import { projectRoot } from './project-paths.js'
 
 const { fs, path } = core
+
+function projectDatabase(filename) {
+  if (!filename || typeof filename !== 'string' || filename === ':memory:' || filename.startsWith('file:')) return
+  const name = path.resolve(filename)
+  if (!name.startsWith(projectRoot + '/')) return
+  if (!fs.existsSync(name)) fs.writeFileSync(name, new Uint8Array())
+  const read = () => {
+    const data = fs.readFileSync(name)
+    return typeof data === 'string' ? new TextEncoder().encode(data) : data
+  }
+  let bytes = read()
+  return {
+    name, bytes,
+    write(next) {
+      const current = read()
+      if (current.length !== bytes.length || !bytes.every((byte, i) => byte === current[i])) {
+        throw Error('SQLite file changed in another connection: ' + name)
+      }
+      fs.writeFileSync(name, next)
+      bytes = next
+    },
+  }
+}
 
 async function registerSqlite(builtins, sqlite) {
   const url = scriptURL(sqlite.source)
   try {
     const { createSqliteDriver } = await import(/* @vite-ignore */ url)
-    const driver = createSqliteDriver(sqlite.wasmBinary)
+    const driver = createSqliteDriver(sqlite.wasmBinary, sqlite.inspect && (filename => {
+      const { port1, port2 } = new MessageChannel()
+      postMessage({ database: filename || ':memory:', channel: port2 }, [port2])
+      return port1
+    }), projectDatabase)
     const DatabaseSync = await driver.initialized
     builtins.sqlite = { DatabaseSync }
     builtins['better-sqlite3'] = driver
@@ -41,6 +69,7 @@ export async function createProcessModules({ proc, network, children, sqlite, en
   assert.strictEqual = (a, b, message) => assert(Object.is(a, b), message)
   const builtins = {
     ...core, async_hooks: asyncHooks, process: proc,
+    os: { ...core.os, homedir: () => proc.env.HOME || core.os.homedir() },
     string_decoder: decoder, diagnostics_channel: diagnostics,
     net, child_process: children,
     tls: { connect() { throw Error('TLS sockets are unavailable in the browser runtime') } },

@@ -5,6 +5,7 @@ import { installWatch } from './fs-watch.js'
 import { viteAdapter } from './vite-browser/adapter.js'
 import { timers } from './handles.js'
 import { connectFilesystem } from './remote-fs.js'
+import { homeDirectory, projectRoot } from './project-paths.js'
 import { mountReadOnly } from './mounts.js'
 import { builtins as core, createProcess } from './common.js'
 import { createNetwork } from './network.js'
@@ -54,7 +55,7 @@ self.onmessage = async ({ data }) => {
     const error = event.reason
     postMessage({ failed: true, text: output.join('') + (error?.stack || String(error)) })
   }
-  const env = new Proxy({ HOME: '/home', NODE_ENV: 'production', ...environment }, {
+  const env = new Proxy({ HOME: homeDirectory, NODE_ENV: 'production', ...environment, PWD: cwd }, {
     set(target, name, value) {
       return Reflect.set(target, name, String(value))
     },
@@ -110,7 +111,8 @@ self.onmessage = async ({ data }) => {
       output.length = 0
     })
     watching = installWatch(fs, disk, checkIdle)
-    fs.mount('/home', remote)
+    fs.mount(homeDirectory, remote)
+    fs.mount(projectRoot, remote)
     fs.mount('/usr', remote)
     fs.mkdirSync('/tmp')
     for (const [dir, files] of mounts) mountReadOnly(fs, dir, files)

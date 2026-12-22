@@ -59,6 +59,38 @@ test('restore shell writes and empty projects without node_modules', async ({ pa
   await expect(page.getByRole('button', { name: /New file/ })).toBeEnabled()
 })
 
+test('a shell write is saved before the terminal reports Ready', async ({ page }) => {
+  // Hold a real read transaction so the write cannot finish before we check.
+  const release = await page.evaluateHandle(() => new Promise((resolve, reject) => {
+    const request = indexedDB.open('node-playground')
+    request.onerror = () => reject(request.error)
+    request.onsuccess = () => {
+      const db = request.result
+      const files = db.transaction('files').objectStore('files')
+      let held = true
+      function read() {
+        if (held) files.get('index.js').onsuccess = read
+      }
+      read()
+      resolve(() => { held = false; db.close() })
+    }
+  }))
+  const status = page.locator('#status')
+  try {
+    const terminal = page.getByLabel('Terminal', { exact: true })
+    await terminal.fill('echo saved > index.js && echo personal > ~/.setting')
+    await terminal.press('Enter')
+    await expect(page.locator('#save-status')).toHaveText('Saving…')
+    expect(await status.getAttribute('data-state')).toBe('busy')
+  } finally {
+    await release.evaluate(resume => resume())
+  }
+  await expect(status).toHaveAttribute('data-state', 'ready')
+  await page.reload()
+  await expect(await run(page, 'cat index.js')).toHaveText('saved')
+  await expect(await run(page, 'cat ~/.setting')).toHaveText('personal')
+})
+
 test('Ctrl+C interrupts a loop and Stop server releases its port', async ({ page }) => {
   const editor = page.getByLabel('Source code')
   await editor.fill('while (true) {}')
@@ -68,7 +100,7 @@ test('Ctrl+C interrupts a loop and Stop server releases its port', async ({ page
   await page.waitForSelector('iframe[hidden][srcdoc]', { state: 'attached' })
   await page.getByLabel('Terminal', { exact: true }).press('Control+c')
   await expect(page.getByRole('log')).toContainText('^C')
-  await expect(await run(page, 'pwd')).toHaveText('/home')
+  await expect(await run(page, 'pwd')).toHaveText('/workspace')
   await editor.fill("require('http').createServer((req,res)=>res.end('live')).listen(4123)")
   await run(page, 'node index.js')
   await expect(page.frameLocator('iframe[title=Preview]').locator('body')).toHaveText('live')
@@ -118,6 +150,32 @@ test('background server writes appear in the explorer and survive reload', async
   await expect(await run(page, 'cat out/data.txt')).toHaveText('from server')
 })
 
+test('a background process can persist a home file without editing the project', async ({ page }) => {
+  await page.getByLabel('Source code').fill(`
+    require('http').createServer((req, res) => {
+      if (req.url === '/write') require('fs').writeFileSync(process.env.HOME + '/.settings', 'from server')
+      res.end('ok')
+    }).listen(4327)
+  `)
+  await run(page, 'node index.js')
+  await page.click('#point-add')
+  await expect(page.locator('#point-add')).toBeEnabled()
+  const checkpoint = await page.locator('#point-menu').innerText()
+  await page.evaluate(async () => (await fetch(document.querySelector('#origins a').href + 'write')).text())
+  // No terminal command or checkpoint action should be needed to trigger a save.
+  await expect.poll(() => page.evaluate(() => new Promise(resolve => {
+    const request = indexedDB.open('node-playground')
+    request.onsuccess = () => {
+      const db = request.result
+      const row = db.transaction('home').objectStore('home').get(['local', '.settings'])
+      row.onsuccess = () => { resolve(Boolean(row.result)); db.close() }
+    }
+  }))).toBe(true)
+  await expect(page.locator('#point-menu')).toHaveText(checkpoint)
+  await page.reload()
+  await expect(await run(page, 'cat ~/.settings')).toHaveText('from server')
+})
+
 test('the editor still runs when browser storage is unavailable', async ({ page }) => {
   await page.addInitScript(() => Object.defineProperty(window, 'indexedDB', { value: undefined }))
   await page.reload()
@@ -126,7 +184,7 @@ test('the editor still runs when browser storage is unavailable', async ({ page 
   await expect(await run(page, 'node index.js')).toHaveText('Hello from Node!')
 })
 
-test('CAP example reuses persisted edits after the global CLI is gone', async ({ page }) => {
+test('CAP example reuses persisted edits and the installed global CLI after reload', async ({ page }) => {
   const example = page.getByLabel('Example', { exact: true })
   const start = page.locator('#run-example')
   const editor = page.getByLabel('Source code')

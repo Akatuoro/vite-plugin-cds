@@ -2,7 +2,7 @@ import { startVite } from './server.js'
 
 // One instance per middleware mount. A config edit replaces only the Vite
 // worker, keeping the Node listener and the preview's origin intact.
-export function viteHost(worker, notify, output) {
+export function viteHost(worker, notify, output, offlineVite) {
   const mounts = new Map()
   function stop(key) {
     const mount = mounts.get(key)
@@ -16,7 +16,7 @@ export function viteHost(worker, notify, output) {
     const disk = new MessageChannel()
     const pid = 'vite-' + crypto.randomUUID()
     worker.postMessage({ pid, port: disk.port1, isolated: true }, [disk.port1])
-    const server = startVite(root, disk.port2, base, options)
+    const server = startVite(root, disk.port2, base, options, offlineVite)
     mounts.set(key, { server, processId, pid, root, base, options })
     return server.ready
   }

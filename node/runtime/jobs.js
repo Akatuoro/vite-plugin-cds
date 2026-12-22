@@ -16,7 +16,14 @@ async function loadSqlite() {
   return { source: script(source, inline), wasmBinary: await response.arrayBuffer() }
 }
 
-export function createJobs({ worker, registry, bridge, print, commandTimeout }) {
+export function sqliteModule() {
+  return sqliteAssets ??= loadSqlite().catch(error => {
+    sqliteAssets = undefined
+    throw error
+  })
+}
+
+export function createJobs({ worker, registry, bridge, print, commandTimeout, inspectDatabases, offlineVite }) {
   const processes = createProcessTable()
   let disposed = false
 
@@ -46,6 +53,8 @@ export function createJobs({ worker, registry, bridge, print, commandTimeout }) 
   async function describeJob(owner, cwd, result) {
     if (owner.watch) result.text += '[watch] Watching ' + cwd + '\n'
     const bindings = registry.bindings(owner)
+    result.pid = owner.pid
+    result.ports = bindings.filter(binding => !binding.tcp).map(binding => binding.port)
     if (!bindings.length) {
       result.text += 'PID ' + owner.pid + (owner.watch ? ' watching files\n' : ' running\n')
       return
@@ -65,12 +74,8 @@ export function createJobs({ worker, registry, bridge, print, commandTimeout }) 
   async function execute(payload, signal) {
     if (payload.control) return control(payload.control, payload.args)
     // node:sqlite is synchronous and may be required by any executable.
-    sqliteAssets ??= loadSqlite().catch(error => {
-      sqliteAssets = undefined
-      throw error
-    })
     runtime ??= script(runtimeSource + '\n//# sourceURL=node-runtime.js', true)
-    payload.sqlite = await sqliteAssets
+    payload.sqlite = { ...await sqliteModule(), inspect: inspectDatabases }
     signal.throwIfAborted()
     if (payload.restartKey) {
       for (const owner of processes.jobs()) {
@@ -84,7 +89,7 @@ export function createJobs({ worker, registry, bridge, print, commandTimeout }) 
       owner.force = () => complete({ failed: true, signal: 'SIGKILL', exitCode: 137 })
       owner.restartKey = payload.restartKey
       const notify = event => bridge?.notify(owner, event)
-      const vite = viteHost(worker, notify, output)
+      const vite = viteHost(worker, notify, output, offlineVite)
       owner.connect = vite.connect
       function onAsset(file) {
         if (!vite.contains(file) && !file.includes('/node_modules/')) {
@@ -150,6 +155,10 @@ export function createJobs({ worker, registry, bridge, print, commandTimeout }) 
 
   return {
     execute,
+    async stop(pid) {
+      if (processes.jobs().some(owner => owner.pid === pid)) await processes.stop(pid)
+    },
+    databases: () => [...processes.databases],
     watching: () => processes.jobs().some(owner => owner.watch),
     stopAll: processes.dispose,
     dispose() {

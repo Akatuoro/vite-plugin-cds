@@ -1,18 +1,20 @@
 import { resolveExecutable } from './executable.js'
+import { homeDirectory, projectRoot } from './project-paths.js'
 import fs from '../polyfills/fs/index.js'
 import path from '../polyfills/path.js'
 
-const home = '/home'
 const operators = new Set(['&&', '>', '>>'])
 
 function tokenize(command, env) {
   const tokens = []
   let word = ''
+  let parts = []
   let inWord = false
   let quote
 
   function flush() {
-    if (inWord) tokens.push({ word })
+    if (inWord) tokens.push({ word: parts.length ? [...parts, word] : word })
+    parts = []
     word = ''
     inWord = false
   }
@@ -26,7 +28,8 @@ function tokenize(command, env) {
       inWord = true
     } else if (char === '$' && quote !== "'" && /^\w/.test(command[i + 1] ?? '')) {
       const [name] = command.slice(i + 1).match(/^\w+/)
-      word += env[name] ?? ''
+      parts.push(word, { name })
+      word = ''
       i += name.length
       inWord = true
     } else if (quote) {
@@ -34,6 +37,9 @@ function tokenize(command, env) {
       else word += char
     } else if (char === "'" || char === '"') {
       quote = char
+      inWord = true
+    } else if (char === '~' && !inWord && /^(?:$|[\/\s>&])/.test(command.slice(i + 1))) {
+      word = env.HOME || homeDirectory
       inWord = true
     } else if (/\s/.test(char)) {
       flush()
@@ -55,8 +61,11 @@ function tokenize(command, env) {
   return tokens
 }
 
-export function parse(command, env) {
-  if (Array.isArray(command)) return [{ argv: command, redirects: [] }]
+function* shellCommands(command, env) {
+  if (Array.isArray(command)) {
+    yield { argv: command, redirects: [] }
+    return
+  }
   const tokens = tokenize(command, env)
   const commands = []
   let argv = []
@@ -82,7 +91,22 @@ export function parse(command, env) {
     }
   }
   if (tokens.length) finish()
-  return commands
+  // Parse the entire chain before running it, but expand each command
+  // after the preceding cd has updated PWD. Quoted literals stay intact.
+  function expand(word) {
+    if (typeof word === 'string') return word
+    return word.map(part => typeof part === 'string' ? part : env[part.name] ?? '').join('')
+  }
+  for (const { argv, redirects } of commands) {
+    yield {
+      argv: argv.map(expand),
+      redirects: redirects.map(({ target, append }) => ({ target: expand(target), append })),
+    }
+  }
+}
+
+export function parse(command, env) {
+  return [...shellCommands(command, env)]
 }
 
 function operands(command, args, allowed) {
@@ -104,8 +128,8 @@ function operands(command, args, allowed) {
   return { files, flags }
 }
 
-export function createShell(execute, initialCwd = home, env = {}) {
-  let cwd = path.resolve(home, initialCwd)
+export function createShell(execute, initialCwd = projectRoot, env = {}) {
+  let cwd = path.resolve(projectRoot, initialCwd)
   const absolute = file => path.resolve(cwd, file)
   const builtins = {
     pwd: () => cwd + '\n',
@@ -129,9 +153,9 @@ export function createShell(execute, initialCwd = home, env = {}) {
     },
     cd(args) {
       if (args.length > 1) throw Error('cd: too many arguments')
-      const target = args.length ? absolute(args[0]) : home
+      const target = absolute(args.length ? args[0] : env.HOME || homeDirectory)
       if (!fs.statSync(target).isDirectory()) throw Error(`cd: not a directory: ${target}`)
-      cwd = target
+      env.PWD = cwd = target
     },
     mkdir(args) {
       const { files, flags } = operands('mkdir', args, 'p')
@@ -163,9 +187,13 @@ export function createShell(execute, initialCwd = home, env = {}) {
       const output = []
       const result = { text: '', failed: false }
       try {
-        for (const { argv, redirects } of parse(command, env)) {
+        env.PWD = cwd
+        for (const { argv, redirects } of shellCommands(command, env)) {
+          // A later builtin or failed launch has its own exit status.
+          delete result.exitCode
           let outputFile
           for (const { target, append } of redirects) {
+            if (!target) throw Error('Expected a file after ' + (append ? '>>' : '>'))
             outputFile = absolute(target)
             const parent = path.dirname(outputFile)
             if (!fs.statSync(parent).isDirectory()) throw Error(`Not a directory: ${parent}`)

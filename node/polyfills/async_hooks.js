@@ -7,6 +7,43 @@ export const AsyncResource = class {
     }
 }
 
+// HTTP middleware often calls next() synchronously, then continues on a
+// later socket event. Keep its context on the request, not the socket or
+// the server, and re-enter it when delivering the request body.
+let current;
+let task;
+
+// Timers are separate browser tasks. Restore the scheduling request for the
+// callback and its promise continuations, including timers outside HTTP.
+export function bindTask(callback) {
+    const origin = task;
+    return (...args) => {
+        task = origin;
+        return callback(...args);
+    };
+}
+
+export function createRequestScope(response) {
+    const stores = new Map();
+    const release = () => {
+        response.off('finish', release);
+        response.off('close', release);
+        if (task === stores) task = undefined;
+        stores.clear();
+    };
+    response.once('finish', release);
+    response.once('close', release);
+    return callback => {
+        const previous = current;
+        current = task = stores;
+        try {
+            return callback();
+        } finally {
+            current = previous;
+        }
+    };
+}
+
 let i = 0;
 export const AsyncLocalStorage = class {
     #active = new Map();
@@ -28,20 +65,22 @@ export const AsyncLocalStorage = class {
         }
         // Some promise chains lose V8's async frames. An outer callback can
         // finish before its child, so only consider scopes still running.
-        return [...this.#active.keys()].at(-1);
+        return [...this.#active].findLast(([, entry]) => entry.task === task)?.[0];
     }
 
     getStore() {
         const scope = this.#scope();
-        return scope ? this.#active.get(scope) : this.#entered;
+        if (scope) return this.#active.get(scope).store;
+        return task?.has(this) ? task.get(this) : this.#entered;
     }
 
     async run(store, callback, ...args) {
         const name = `__asyncStore${i++}`
+        if (current && !current.has(this)) current.set(this, store);
 
         // Place a marker for the stack trace
         const fn = (new Function(`return async function ${name}(cb, ...args) { return await cb(...args) }`))()
-        this.#active.set(name, store);
+        this.#active.set(name, { store, task });
         try {
             return await fn(callback, ...args)
         }
@@ -50,8 +89,9 @@ export const AsyncLocalStorage = class {
         }
     }
     enterWith(store) {
-        const scope = this.#scope();
-        if (scope) this.#active.set(scope, store);
-        else this.#entered = store;
+        const scope = this.#active.get(this.#scope());
+        if (task && (!scope || scope.store === task.get(this))) task.set(this, store);
+        else if (!scope) this.#entered = store;
+        if (scope) scope.store = store;
     }
 }

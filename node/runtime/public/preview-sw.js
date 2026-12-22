@@ -1,10 +1,13 @@
 importScripts('/preview-host.js')
 const { preview, matches } = previewHosts
-const bridge = '/__preview.html'
-const cache = 'playground-bootstrap-v1'
+// Vite's WASI workers need a real, isolated origin even without a network.
+// The editor primes a dedicated random hostname for each local session.
+const vite = /^vite-[0-9a-f-]{36}\./.test(location.hostname)
+const bridge = vite ? '/__vite.html' : '/__preview.html'
+const cache = 'playground-bootstrap-v2'
 
 self.addEventListener('install', event => event.waitUntil((async () => {
-  if (preview) await (await caches.open(cache)).add(bridge)
+  if (preview || vite) await (await caches.open(cache)).add(bridge)
   await self.skipWaiting()
 })()))
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()))
@@ -12,11 +15,12 @@ self.addEventListener('activate', event => event.waitUntil(self.clients.claim())
 self.addEventListener('fetch', event => {
   const { request } = event
   const url = new URL(request.url)
-  if (!matches(url)) return
-  if (preview && url.origin === location.origin && url.pathname === bridge) {
-    event.respondWith(caches.open(cache).then(store => store.match(bridge)).then(hit => hit || fetch(request)))
+  if ((preview || vite) && url.origin === location.origin && url.pathname === bridge) {
+    event.respondWith(caches.open(cache).then(store => store.match(bridge)).then(hit =>
+      hit?.type === 'basic' && hit.url === url.href ? hit : fetch(request)))
     return
   }
+  if (vite || !matches(url)) return
   // The editor can read its own virtual APIs. Preview documents use native
   // navigation and fetch, including scripts served by other virtual ports.
   if (!preview && (!event.clientId || request.destination || request.method !== 'GET' || request.mode !== 'cors')) return

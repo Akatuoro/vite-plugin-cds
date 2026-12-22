@@ -37,7 +37,7 @@ test('warm npm without blocking the terminal, then reuse it offline', async ({ p
   await run(page, 'code .')
   try {
     await download
-    await expect(await run(page, 'pwd')).toHaveText('/home')
+    await expect(await run(page, 'pwd')).toHaveText('/workspace')
   } finally {
     gate.resolve()
   }
@@ -100,14 +100,15 @@ test('install direct and transitive dependencies and run them in the preview', a
   await expect(page.frameLocator('iframe').locator('body')).toHaveText('false, true')
   expect(await read('bundle.js')).toContain(nested + '/index.js')
 
-  // Reload preserves the manifest and lock, but installed packages are transient.
+  // Reload restores the exact tree, including nested versions and npm metadata.
   await page.reload()
   await run(page, 'code .')
   await expect(page.locator('#status')).toHaveAttribute('data-state', 'ready')
-  await expect(page.locator('summary[data-path="node_modules"]')).toBeHidden()
+  await expect(page.locator('summary[data-path="node_modules"]')).toBeVisible()
+  await expect(await run(page, "node -e \"console.log(require('is-odd')(3))\"")).toHaveText('true')
   expect(JSON.parse(await read('package-lock.json')).packages).toEqual(packages)
   // Start with an empty manifest so npm can hoist is-number to the project root.
-  await run(page, 'rm package-lock.json && echo "{}" > package.json')
+  await run(page, 'rm -r node_modules && rm package-lock.json && echo "{}" > package.json')
   await expect(await run(page, 'npm i is-odd')).toContainText('added 2 packages')
   const fresh = JSON.parse(await read('package-lock.json'))
   expect(Object.keys(fresh.packages[''].dependencies)).toEqual(['is-odd'])
@@ -174,7 +175,7 @@ test('run global and project package binaries in the browser', async ({ page }) 
   await expect(failure).not.toContainText('unexpected')
   await expect(await run(page, 'ports')).not.toContainText('semver')
 
-  await expect(await run(page, 'cd /home && npm uninstall semver')).toContainText('removed 1 package')
+  await expect(await run(page, 'cd /workspace && npm uninstall semver')).toContainText('removed 1 package')
   await expect(await run(page, 'semver --help')).toContainText('SemVer 7.7.2')
   await expect(await run(page, 'npx --offline semver --help')).toContainText('SemVer 7.7.2')
   await editor.fill(`const fs = require('fs')
@@ -299,7 +300,7 @@ test('serve the real CAP preview and OData endpoints in the browser', async ({ p
   await expect(page.getByRole('button', { name: 'package-lock.json', exact: true })).toHaveCount(0)
   await expect(page.locator('button[data-path="node_modules/@sap/cds-dk/package.json"]')).toHaveCount(0)
   await page.context().setOffline(true)
-  const version = JSON.parse(await (await run(page, 'cd /home && cds --version --json && cd bookshop')).innerText())
+  const version = JSON.parse(await (await run(page, 'cd /workspace && cds --version --json && cd bookshop')).innerText())
   expect(version).toMatchObject({
     '@sap/cds-dk (global)': { version: '10.2.1' },
     npm: { version: npm.version },
@@ -368,7 +369,7 @@ test('Node shares virtual modules across static and computed imports', async ({ 
     const value = await import('./' + name)
     console.log(url, answer, legacy.label === label, value === await import(new URL(name, import.meta.url)))
   `)
-  await expect(await run(page, 'node index.js')).toContainText('file:///home/lib/value.mjs 42 true true')
+  await expect(await run(page, 'node index.js')).toContainText('file:///workspace/lib/value.mjs 42 true true')
   await run(page, `echo 'const file = "./value.mjs"; import(file).then(m => console.log("import(file)", m.answer))' > lib/start.cjs`)
   await expect(await run(page, 'node lib/start.cjs')).toContainText('import(file) 42')
 })

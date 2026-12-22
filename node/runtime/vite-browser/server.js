@@ -13,19 +13,21 @@ async function loadAssets() {
   return { source: script(server, false), wasi: { worker: script(worker, false), binary }, client, env, transport }
 }
 
-export function startVite(root, disk, base = '/', options = {}) {
+export function startVite(root, disk, base = '/', options = {}, offlineVite) {
   const frame = document.createElement('iframe')
   const { port1: worker, port2 } = new MessageChannel()
   const pending = new Map()
-  let sequence = 0, failure
+  let sequence = 0, failure, startup
   function close(error = Error('Vite stopped')) {
     failure = error
+    clearTimeout(startup)
     frame.remove()
     worker.close()
     for (const request of pending.values()) request.reject(error)
     pending.clear()
   }
   worker.onmessage = ({ data: { id, result, error, failed, text } }) => {
+    clearTimeout(startup)
     if (failed) return close(Error(text))
     const request = pending.get(id)
     if (!request) return
@@ -38,17 +40,33 @@ export function startVite(root, disk, base = '/', options = {}) {
     const id = ++sequence
     const request = Promise.withResolvers()
     pending.set(id, request)
-    if (source) {
-      const url = new URL('/__vite.html', location.href)
-      const token = crypto.randomUUID()
-      url.hostname = 'vite-' + token + '.' + url.hostname
-      frame.hidden = true
-      frame.allow = 'cross-origin-isolated'
-      frame.src = url.href
-      frame.onload = () => frame.contentWindow.postMessage({ token, id, value, source }, url.origin, [port2, disk])
-      document.body.append(frame)
-    } else worker.postMessage({ id, method, value })
+    if (source) openFrame({ id, value, source }).catch(close)
+    else worker.postMessage({ id, method, value })
     return request.promise
+  }
+  async function openFrame(message) {
+    const url = new URL('/__vite.html', location.href)
+    let saved
+    if (offlineVite) {
+      // navigator.onLine can remain true when the editor host is down.
+      const online = navigator.onLine && await fetch(url, {
+        method: 'HEAD', cache: 'no-store', signal: AbortSignal.timeout(2500),
+      }).then(response => response.ok, () => false)
+      if (!online) saved = await offlineVite()
+    }
+    if (failure) return
+    const token = saved ?? crypto.randomUUID()
+    url.hostname = 'vite-' + token + '.' + url.hostname
+    frame.hidden = true
+    frame.allow = 'cross-origin-isolated'
+    frame.src = url.href
+    frame.onload = () => frame.contentWindow.postMessage({ ...message, token }, url.origin, [port2, disk])
+    if (token === saved) {
+      // A browser may evict just the sandbox origin. A failed iframe load
+      // does not raise an error on the parent or answer the control port.
+      startup = setTimeout(() => close(Error('Vite cache unavailable. Reopen this session online.')), 10000)
+    }
+    document.body.append(frame)
   }
   return {
     ready: (assets ??= loadAssets().catch(error => { assets = undefined; throw error }))

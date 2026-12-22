@@ -1,5 +1,8 @@
-import { legacyCheckpoints, projectHash, validateCommand } from './snapshots.js'
+import { legacyCheckpoints, projectHash, reportFile, validateCommand } from './snapshots.js'
 import { differences, title } from './checkpoints.js'
+import { containsCredentials } from './requests.js'
+import { reportSetup } from './commands.js'
+import { projectRoot } from '../../node/runtime/project-paths.js'
 
 export function projectURL(search = '') {
   const url = new URL('/', location.origin)
@@ -7,10 +10,20 @@ export function projectURL(search = '') {
   return url
 }
 
+export function badgeMarkdown(url) {
+  const badge = projectURL()
+  badge.pathname = '/playground/run-in-browser.svg'
+  return '[![Run in browser](' + badge.href + ')](' + url.href + ')'
+}
+
 const get = id => document.getElementById(id)
 const dialog = get('projects')
 const message = dialog.querySelector('[role=alert]')
 const launch = get('launch')
+const installOnce = get('install-once')
+const lockOption = get('lock-option')
+const reportFields = get('report-fields')
+const request = get('report-request')
 const result = get('result')
 const included = get('included')
 const [base, target] = get('compare').querySelectorAll('select')
@@ -41,7 +54,7 @@ function compare(left, right) {
 }
 
 export function projectDialog(capture, history, setCommand) {
-  let snapshot
+  let snapshot, lockfile, revision = 0
   function action(task) {
     return async () => {
       message.textContent = ''
@@ -51,46 +64,118 @@ export function projectDialog(capture, history, setCommand) {
   }
 
   function resetResult() {
+    revision++
+    message.textContent = ''
     result.value = ''
-    result.parentElement.hidden = get('copy').hidden = true
+    get('share-result').hidden = true
+    get('open-link').removeAttribute('href')
     get('copy').textContent = 'Copy'
+    const plan = reportSetup(launch.value)
+    get('setup-field').hidden = !plan
+    if (plan) get('setup-hint').textContent = installOnce.checked
+      ? 'The first run needs npm access. Later runs use ' + plan.run + ' in ' + projectRoot + plan.dir + '.'
+      : 'Reproduce will run the entire command every time, including npm setup.'
+    lockOption.hidden = reportFields.hidden || !lockfile
+    if (lockfile) {
+      get('toggle-lock').textContent = lockfile.checked ? 'Shorten link' : 'Restore lockfile'
+      lockOption.querySelector('span').textContent = lockfile.checked
+        ? 'Omit package-lock.json and use npm install. Versions may change.'
+        : 'Using npm install without package-lock.json. Versions may change.'
+    }
     dialog.querySelector('summary').textContent = included.querySelectorAll(':checked').length +
       ' of ' + snapshot.files.size + ' entries selected'
   }
-  launch.oninput = included.oninput = resetResult
+  // Only offer to change a plain npm ci prefix. Keep the command and the
+  // actual file selection in sync so the author reviews exactly what travels.
+  function findLockfile(previous) {
+    const plan = reportSetup(launch.value)
+    if (!plan?.local) return
+    const prefix = plan.dir ? plan.dir.slice(1) + '/' : ''
+    const path = prefix + 'package-lock.json'
+    if (previous?.value === path && !previous.checked && plan.setup.endsWith('npm install')) return previous
+    if (!plan.setup.endsWith('npm ci')) return
+    if (snapshot.files.has(prefix + 'npm-shrinkwrap.json') || !(snapshot.files.get(path)?.length > 8192)) return
+    return [...included.querySelectorAll('input')].find(box => box.value === path)
+  }
+  launch.oninput = () => {
+    lockfile = findLockfile(lockfile)
+    resetResult()
+  }
+  included.oninput = event => {
+    if (event.target === lockfile && !reportFields.hidden) {
+      launch.value = launch.value.replace(/\bnpm (ci|install)(?=\s+&&)/, lockfile.checked ? 'npm ci' : 'npm install')
+    }
+    resetResult()
+  }
+  get('toggle-lock').onclick = action(async () => {
+    const generated = result.value
+    lockfile.click()
+    if (generated) await share('link')
+  })
+  reportFields.oninput = resetResult
 
-  function tab(history) {
+  function describeCheck() {
+    const http = Boolean(request.value.trim())
+    get('status-field').hidden = !http
+    get('exit-field').hidden = http
+    get('expected').placeholder = http ? 'Text in the response body' : 'Text the command should print'
+    get('report-help').textContent = http
+      ? 'Reproduce runs the command, sends this request to a sandbox server and checks its response. Use a localhost URL to select a port.'
+      : 'Reproduce checks the exit code and looks for the expected text in the output.'
+  }
+  request.oninput = describeCheck
+
+  // The Bug report and Checkpoints UI is experimental. Either can move out of the Share dialog.
+  function tab(history, report = false) {
     message.textContent = ''
     get('sharing').hidden = history
     get('timeline').hidden = !history
+    reportFields.hidden = !report
+    get('download-report').hidden = !report
+    get('report-tab').setAttribute('aria-pressed', report)
     get('history-tab').setAttribute('aria-pressed', history)
-    get('share-tab').setAttribute('aria-pressed', !history)
+    get('share-tab').setAttribute('aria-pressed', !history && !report)
+    get('link').textContent = report ? 'Create report link' : 'Create link'
+    resetResult()
   }
 
-  function openDialog(compareMode, project = capture()) {
+  function openDialog(compareMode, project = capture(), reportMode = false) {
     snapshot = project
     get('history-tab').hidden = Boolean(project.id)
     get('share-tab').textContent = project.id ? 'Share checkpoint' : 'Share'
     get('share-source').hidden = !project.id
     get('share-source').textContent = project.id ? title(project) : ''
     launch.value = snapshot.command
+    installOnce.checked = snapshot.report?.installOnce ?? true
+    get('report-title').value = snapshot.report?.title ?? snapshot.name ?? ''
+    get('observed').value = snapshot.report?.observed ?? ''
+    get('expected').value = snapshot.report?.expected ?? ''
+    get('expected-status').value = snapshot.report?.status ?? ''
+    get('expected-exit').value = snapshot.report?.exitCode ?? ''
+    request.value = snapshot.report?.request ?? ''
+    describeCheck()
     included.replaceChildren()
     for (const name of [...snapshot.files.keys()].sort()) {
       const row = document.createElement('label')
       const box = document.createElement('input')
       box.type = 'checkbox'
       box.value = name
-      box.checked = !/(^|\/)(\.env[^/]*|\.npmrc|\.netrc|id_rsa|id_ed25519|[^/]*\.(pem|key|p12))$/i.test(name)
+      const credential = /(^|\/)(\.env[^/]*|\.npmrc|\.netrc|id_rsa|id_ed25519|[^/]*\.(pem|key|p12))$/i.test(name)
+      box.checked = !credential && !(/\.(http|rest)$/i.test(name) && containsCredentials(snapshot.files.get(name)))
       row.append(box, name)
       included.append(row)
     }
+    lockfile = findLockfile()
     resetResult()
     dialog.showModal()
     if (compareMode) return timeline()
-    tab(false)
+    tab(false, reportMode)
   }
 
   get('snapshots').onclick = () => openDialog(false)
+  get('open-report').onclick = () => window.open(projectURL('?report'), '_blank', 'noopener')
+  get('report-bug').onclick = () => openDialog(false, capture(), true)
+  get('report-tab').onclick = () => tab(false, true)
   get('history-tab').disabled = !history
   get('checkpoints').onclick = action(() => openDialog(true))
 
@@ -99,18 +184,41 @@ export function projectDialog(capture, history, setCommand) {
     return launch.value.trim()
   }
 
-  async function share(embed) {
+  async function share(format) {
+    const id = ++revision
     const files = new Map([...included.querySelectorAll(':checked')].map(box => [box.value, snapshot.files.get(box.value)]))
-    const url = projectURL(embed ? '?embed' : '')
-    url.hash = await projectHash({ ...snapshot, files, command: command() })
-    result.value = embed ? '<iframe title="Node Playground" src="' + url.href +
-      '" allow="cross-origin-isolated" width="100%" height="600"></iframe>' : url.href
-    result.parentElement.hidden = get('copy').hidden = false
+    const url = projectURL(format === 'embed' ? '?embed' : '')
+    const report = reportFields.hidden ? undefined : {
+      title: get('report-title').value.trim(), observed: get('observed').value.trim(),
+      expected: get('expected').value, request: request.value.trim() ? request.value : '',
+      status: request.value.trim() && get('expected-status').value ? get('expected-status').valueAsNumber : undefined,
+      exitCode: !request.value.trim() && get('expected-exit').value ? get('expected-exit').valueAsNumber : undefined,
+      installOnce: reportSetup(launch.value) ? installOnce.checked : undefined,
+    }
+    const project = { ...snapshot, files, command: command(), report }
+    if (format === 'download-report') {
+      const link = document.createElement('a')
+      link.href = URL.createObjectURL(reportFile(project, projectURL('?report').href))
+      link.download = 'playground-report.json'
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(link.href), 5000)
+      return
+    }
+    url.hash = await projectHash(project)
+    if (revision !== id) return
+    result.value = format === 'embed' ? '<iframe title="Node Playground" src="' + url.href +
+      '" allow="cross-origin-isolated" width="100%" height="600"></iframe>' :
+      format === 'badge' ? badgeMarkdown(url) : url.href
+    get('share-result').hidden = false
+    get('open-link').href = url.href
+    get('open-link').textContent = report ? 'Open report ↗' : 'Open link ↗'
+    get('link-size').textContent = url.href.length.toLocaleString() + ' characters' +
+      (url.href.length > 8000 ? ' · Some apps truncate long links.' : ' · No upload')
     get('copy').textContent = 'Copy'
     result.select()
+    get('share-result').scrollIntoView({ block: 'nearest' })
   }
-  get('link').onclick = action(() => share(false))
-  get('embed').onclick = action(() => share(true))
+  for (const format of ['link', 'embed', 'badge', 'download-report']) get(format).onclick = action(() => share(format))
   get('copy').onclick = action(async () => {
     result.select()
     await navigator.clipboard.writeText(result.value)
@@ -134,7 +242,7 @@ export function projectDialog(capture, history, setCommand) {
     get('compare').hidden = true
     await history.refresh()
     const points = history.list
-    if (history.local) {
+    if (history.project === 'local') {
       for (const id of (await legacyCheckpoints('list')).reverse()) {
         const [time, , name] = JSON.parse(id)
         points.push({ id, time, name })
@@ -171,5 +279,11 @@ export function projectDialog(capture, history, setCommand) {
     await history.remove(base.value, capture())
     await timeline()
   })
-  return project => openDialog(false, project)
+  return {
+    share: project => openDialog(false, project),
+    report(request, observed, port) {
+      const project = capture(port)
+      openDialog(false, { ...project, report: { ...project.report, request, observed } }, true)
+    },
+  }
 }

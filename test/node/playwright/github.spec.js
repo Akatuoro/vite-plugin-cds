@@ -20,6 +20,7 @@ test('paste a GitHub tree URL and run the pinned folder in a new tab', async ({ 
   await page.click('[popovertarget=project-menu]')
   await page.getByText('Open from GitHub…').click()
   await page.locator('#github-url').fill('https://github.com/example/demo/tree/release/example')
+  await expect(page.getByLabel('Badge Markdown')).toHaveValue(/\?github=example%2Fdemo&ref=release&path=example\)/)
   const opened = context.waitForEvent('page')
   await page.locator('#github-link').click()
   const copy = await opened
@@ -29,6 +30,28 @@ test('paste a GitHub tree URL and run the pinned folder in a new tab', async ({ 
   await expect(copy.getByRole('log')).not.toContainText('repo 255')
   await copy.getByText('npm run start', { exact: true }).click()
   await expect(copy.getByRole('log')).toContainText('repo 255')
+})
+
+test('npm badges open a reviewable package starter before installing', async ({ context, page }) => {
+  await page.click('[popovertarget=project-menu]')
+  await page.click('#open-npm')
+  const field = page.locator('#github-url')
+  await field.fill('https://example.com/unsafe.tgz')
+  await expect(page.locator('#github-link')).not.toHaveAttribute('href')
+  await field.fill('@scope/example@next')
+  await expect(page.locator('#github-link')).toHaveAttribute('href', /npm=%40scope%2Fexample%40next/)
+  await field.fill('is-number@7.0.0')
+  await page.click('#source-badge summary')
+  const badge = await page.getByLabel('Badge Markdown').inputValue()
+  expect(badge).toContain('/playground/run-in-browser.svg)](')
+  expect(await page.locator('#source-badge img').evaluate(image => image.naturalWidth)).toBe(136)
+  const copy = await context.newPage()
+  await copy.goto(badge.split('](').at(-1).slice(0, -1))
+  await expect(copy.getByLabel('Source code')).toHaveValue(/import \* as pkg from "is-number"/)
+  await expect(copy.getByRole('log')).not.toContainText('added')
+  await copy.getByText('Run project').click()
+  await expect(copy.getByRole('log')).toContainText('Exports', { timeout: 15000 })
+  await expect(copy.locator('[data-path="package-lock.json"]')).toBeVisible()
 })
 
 test('Gist link opens multiple files and accepts a custom command', async ({ page }) => {

@@ -1,8 +1,8 @@
 import { Buffer } from 'buffer/'
 import { init, add, commit, checkout } from 'isomorphic-git'
-import { InMemoryFS } from '../../node/polyfills/fs/index.js'
-import { projectFiles } from '../../node/runtime/project.js'
-import { validatePaths } from './snapshots.js'
+import { InMemoryFS } from '../polyfills/fs/index.js'
+import { projectFiles } from './project.js'
+import { projectRoot, validatePaths } from './project-paths.js'
 
 // Git needs the full Buffer API. Keep that global and the private repository
 // isolated from both the page and the workers that execute project code.
@@ -16,7 +16,7 @@ async function save(repo, { files, parent, label }) {
   for (const [path, content] of files) {
     if (content === null) folders.push(path)
     else {
-      repo.fs.writeFileSync('/home/' + path, Buffer.from(content))
+      repo.fs.writeFileSync(repo.dir + '/' + path, Buffer.from(content))
       paths.push(path)
     }
   }
@@ -48,7 +48,9 @@ async function load(repo, { id, objects, folders }) {
 
 self.onmessage = async ({ data, ports: [reply] }) => {
   try {
-    const repo = { fs: new InMemoryFS(), dir: '/home', gitdir, cache: {} }
+    if (data.warm) return reply.postMessage({ result: true })
+    const repo = { fs: new InMemoryFS(), dir: projectRoot, gitdir, cache: {} }
+    repo.fs.mkdirSync(repo.dir)
     await init(repo)
     const result = await (data.files ? save(repo, data) : load(repo, data))
     reply.postMessage({ result })

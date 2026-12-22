@@ -29,9 +29,20 @@ test('Node and Express share virtual localhost with a client process and the pre
   const first = await frame.getAttribute('src')
   expect(await node(page, `
     const express = require('express')
+    const context = new (require('node:async_hooks').AsyncLocalStorage)()
+    const entered = new (require('node:async_hooks').AsyncLocalStorage)()
     const app = express()
     app.get('/', (req, res) => res.send('Express home'))
     app.get('/data', (req, res) => res.json({ value: 42 }))
+    app.use((req, res, next) => {
+      entered.enterWith(req.url)
+      context.run(req.url, next)
+    })
+    app.post('/delay/:id', express.text(), async (req, res) => {
+      const before = context.getStore()
+      await new Promise(resolve => setTimeout(resolve, Number(req.body)))
+      res.send(before + ' ' + context.getStore() + ' ' + entered.getStore())
+    })
     app.post('/echo', express.text(), (req, res) => res.status(201).send(req.body))
     app.listen(4000)
   `)).toContain('listening on 4000')
@@ -46,6 +57,12 @@ test('Node and Express share virtual localhost with a client process and the pre
     fetch('http://localhost:4000/echo', { method: 'POST', body: 'hello' })
       .then(async r => console.log(r.status, await r.text()))
   `)).toBe('201 hello')
+  expect(await node(page, `
+    Promise.all([50, 0].map(async (delay, i) => {
+      const r = await fetch('http://localhost:4000/delay/' + i, { method: 'POST', body: String(delay) })
+      return r.text()
+    })).then(values => console.log(values.join(' ')))
+  `)).toBe('/delay/0 /delay/0 /delay/0 /delay/1 /delay/1 /delay/1')
   expect(await run(page, 'preview 3000')).toContain('Previewing port 3000')
   await expect(page.locator('#origins a[aria-current]')).toHaveAttribute('href', first)
   await expect(body).toHaveText('Node /')
@@ -192,7 +209,8 @@ test('two editors reserve independent origins for the same virtual port', async 
   await listen(other, 'second')
   const first = page.locator('#origins a')
   const second = other.locator('#origins a').first()
-  const base = new URL(page.url())
+  // A local session key belongs to the editor, never the preview.
+  const base = new URL('/', page.url())
   base.hostname = '4312.playground.localhost'
   await expect(first).toHaveAttribute('href', base.href)
   const fallback = await second.getAttribute('href')
@@ -255,7 +273,7 @@ test('sandbox filesystem preserves large binary files, descriptors and errors', 
     fs.closeSync(fd)
     console.log(result.join(','))
     try { fs.readFileSync('absent') } catch (e) { console.log(e.code, e.path) }
-  `)).toBe('255,128,255\nENOENT /home/absent')
+  `)).toBe('255,128,255\nENOENT /workspace/absent')
 })
 
 test('mounts keep scratch files private and share project writes', async ({ page }) => {
@@ -268,9 +286,10 @@ test('mounts keep scratch files private and share project writes', async ({ page
     for (const change of [
       () => fs.renameSync('shared', '/tmp/shared'),
       () => fs.writeFileSync('/usr/local/bin/node', 'changed'),
-      () => fs.rmSync('/home', { recursive: true })
+      () => fs.rmSync('/home', { recursive: true }),
+      () => fs.rmSync('/workspace', { recursive: true })
     ]) try { change() } catch (e) { console.log(e.code) }
-  `)).toBe('local local\nEXDEV\nEROFS\nEBUSY')
+  `)).toBe('local local\nEXDEV\nEROFS\nEBUSY\nEBUSY')
   expect(await node(page, `
     const fs = require('fs')
     console.log(fs.existsSync('/tmp/data'), fs.existsSync('link'), fs.readFileSync('shared'))

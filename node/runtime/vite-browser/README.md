@@ -17,7 +17,12 @@ dependencies with browser Rolldown. No package names are configured.
 
 ## Sandbox and configuration
 
-Each server starts on a fresh `vite-<uuid>` subdomain of the editor. Serve
+Online, each server starts on a fresh `vite-<uuid>` subdomain of the editor.
+For offline use the playground also prepares one random subdomain per local
+session and caches its static launcher there. The editor keeps unused launchers
+ready for the first offline Vite run in an imported or duplicated session.
+Neither the saved host name nor the preview cache is copied. The worker and filesystem
+connection are recreated for every launch. Serve
 [the launcher](../public/__vite.html) on the same wildcard host as the
 previews with COEP enabled and allow the editor to frame it. The launcher
 uses a restrictive content security policy and creates a module worker
@@ -34,7 +39,7 @@ assets and proxy routes. It never evaluates config code.
 
 ## Filesystem and HMR
 
-[The filesystem adapter](filesystem.js) routes reads under `/home` through the
+[The filesystem adapter](filesystem.js) routes reads under `/workspace` through the
 read-only channel to the playground filesystem. This includes dependencies
 installed in parent workspaces. Vite and WASI share the same filesystem
 object. WASI needs a local descriptor for each open file, so the adapter
@@ -68,7 +73,7 @@ dependencies.
   Vite runs plugin middleware with buffered HTTP requests and responses.
   HTTP proxy rules support prefix and regular expression matches, virtual
   loopback targets and path rewrites.
-- Plugins can read files throughout the virtual `/home` tree, including
+- Plugins can read files throughout the virtual `/workspace` tree, including
   sibling projects. Only use trusted project code. Sandbox isolation
   protects the editor origin and does not isolate projects from each other.
 - Run `npm test -w node-playground -- vite-browser.spec.js` from the repository

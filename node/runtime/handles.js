@@ -1,3 +1,5 @@
+import { bindTask } from '../polyfills/async_hooks.js'
+
 // Timeout and interval handles share the browser's numeric ID space. Keep
 // unreferenced timers scheduled without letting them retain a process.
 export function timers(onIdle) {
@@ -19,10 +21,10 @@ export function timers(onIdle) {
   function start(repeating, callback, delay = 0, ...args) {
     const finished = Promise.withResolvers()
     let referenced = true
-    const id = (repeating ? repeat : schedule)(() => {
+    const id = (repeating ? repeat : schedule)(bindTask(() => {
       if (!repeating) clear(id)
       callback(...args)
-    }, delay)
+    }), delay)
     const handle = {
       ref() { referenced = true; return this },
       unref() { referenced = false; onIdle(); return this },

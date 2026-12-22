@@ -1,4 +1,5 @@
 import fs, { cacheable, stats } from '../polyfills/fs/index.js'
+import { inProject, projectRoot } from './project-paths.js'
 
 // Each sandbox has a private reply buffer. The runtime never waits for a reader.
 // File descriptors stay process-local and use these operations for their I/O.
@@ -18,6 +19,8 @@ export function serveFilesystem(mounts, changed, compileRequire) {
       }
     }
     changed(resolved ?? file, event)
+    // A checkout moves a staged tree from outside the workspace into it.
+    if (target) changed(target, event)
   }
   const encoder = new TextEncoder()
   return (pid, port, isolated = false) => {
@@ -43,8 +46,8 @@ export function serveFilesystem(mounts, changed, compileRequire) {
         if (data !== null) {
           if (isolated) {
             const [root, name, args] = data
-            if (root !== '/home' || !(cacheable.has(name) || name === 'accessSync' || name === 'readdirSync') ||
-                !Array.isArray(args) || !/^\/home(?:\/|$)/.test(args[0])) throw Error('Expected a project read')
+            if (root !== projectRoot || !(cacheable.has(name) || name === 'accessSync' || name === 'readdirSync') ||
+                !Array.isArray(args) || typeof args[0] !== 'string' || !inProject(args[0])) throw Error('Expected a project read')
           }
           // A synchronous require can reuse this process's chunked reply buffer.
           const value = !isolated && data.compileRequire

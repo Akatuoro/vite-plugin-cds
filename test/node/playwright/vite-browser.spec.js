@@ -22,17 +22,18 @@ test('browser Vite transforms, invalidates and builds with WASM', async ({ page 
   const result = await page.evaluate(async () => {
     const { project, startVite } = window.viteFixture
     const { port1, port2 } = new MessageChannel()
-    const server = startVite('/home', port2)
+    const server = startVite('/workspace', port2)
     const hot = new MessageChannel()
     const update = new Promise(resolve => {
       hot.port1.onmessage = ({ data }) => { if (data.type === 'update') resolve(data.updates) }
     })
     try {
-      const file = '/home/src/message.ts'
+      const file = '/workspace/src/message.ts'
       const fs = project({
-        '/home/index.html': '<script type="module" src="/src/main.tsx"></script>',
+        '/workspace/index.html': '<script type="module" src="/src/main.tsx"></script>',
+        '/workspace/public/sample.bin': Uint8Array.of(0, 1, 200, 255, 4),
         [file]: 'export const msg: string = "before"',
-        '/home/src/main.tsx': `
+        '/workspace/src/main.tsx': `
           /** @jsxRuntime classic */
           import { msg } from './message'
           const React = { createElement: (tag, props, text) => text }
@@ -43,19 +44,23 @@ test('browser Vite transforms, invalidates and builds with WASM', async ({ page 
       const { engine } = await server.ready
       server.connect(hot.port2)
       const entry = await server.request('/src/main.tsx')
+      const asset = await server.request({ url: '/sample.bin', method: 'GET', headers: { range: 'bytes=1-3' } })
       const before = await server.request('/src/message.ts')
       fs.writeFileSync(file, 'export const msg: string = "after"')
       await server.change([file])
       const after = await server.request('/src/message.ts')
-      const code = await server.build('/home/src/main.tsx')
+      const code = await server.build('/workspace/src/main.tsx')
       const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }))
-      try { return { engine, entry, before, after, updates: await update, rendered: (await import(url)).default() } }
+      try { return { engine, entry, asset, before, after, updates: await update, rendered: (await import(url)).default() } }
       finally { URL.revokeObjectURL(url) }
     } finally { hot.port1.close(); server.close(); port1.close() }
   })
   expect(result.engine).toBe(browser.version)
   expect(result.entry.body).toContain('/@vite/client')
   expect(result.entry.body).toContain('/src/message.ts')
+  expect(result.asset.status).toBe(206)
+  expect(result.asset.headers['content-range']).toBe('bytes 1-3/5')
+  expect([...result.asset.body]).toEqual([1, 200, 255])
   expect(result.before.body).toContain('"before"')
   expect(result.after.body).toContain('"after"')
   expect(result.updates).toMatchObject([{ type: 'js-update', acceptedPath: '/src/main.tsx' }])
@@ -117,9 +122,9 @@ test('config and plugin hooks run on a separate origin with network access block
     const marker = crypto.randomUUID()
     await caches.open(marker)
     project({
-      '/home/index.html': '<script type="module" src="/main.ts"></script>',
-      '/home/main.ts': 'export default "placeholder"',
-      '/home/vite.config.ts': `
+      '/workspace/index.html': '<script type="module" src="/main.ts"></script>',
+      '/workspace/main.ts': 'export default "placeholder"',
+      '/workspace/vite.config.ts': `
         import { defineConfig } from 'vite'
         export default defineConfig(async ({ command }) => {
           const status: string = await fetch("${location.origin}/", { mode: "no-cors" }).then(() => "allowed", () => "blocked")
@@ -133,7 +138,7 @@ test('config and plugin hooks run on a separate origin with network access block
         })
       `,
     }, port1)
-    const server = startVite('/home', port2)
+    const server = startVite('/workspace', port2)
     try {
       await server.ready
       return (await server.request('/main.ts')).body

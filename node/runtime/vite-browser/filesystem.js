@@ -1,4 +1,5 @@
 import { connectFilesystem } from '../remote-fs.js'
+import { inProject, projectRoot } from '../project-paths.js'
 
 // WASI and Vite both retain references to this fs object. Route their reads
 // through the same revision-aware filesystem used by sandboxed Node processes.
@@ -6,9 +7,9 @@ import { connectFilesystem } from '../remote-fs.js'
 export async function mountProject({ fs, volume }, port, cacheDir) {
   const { remote } = await connectFilesystem(port)
   const Buffer = volume.readFileSync('/dist/client/client.mjs').constructor
-  const project = file => typeof file === 'string' && (file === '/home' || file.startsWith('/home/')) &&
+  const project = file => typeof file === 'string' && inProject(file) &&
     file !== cacheDir && !file.startsWith(cacheDir + '/')
-  const read = (method, ...args) => remote.invoke('/home', method, args)
+  const read = (method, ...args) => remote.invoke(projectRoot, method, args)
 
   function stat(method, file, options) {
     const value = read(method, file, { throwIfNoEntry: options?.throwIfNoEntry })
@@ -61,4 +62,16 @@ export async function mountProject({ fs, volume }, port, cacheDir) {
     fs.promises[method] = async (file, ...args) => project(file) ? handler(file, ...args) : original(file, ...args)
   }
   fs.realpathSync.native = fs.realpathSync
+
+  // Vite streams static assets from public/. memfs streams open paths on
+  // their own volume, bypassing the project's openSync hook. Give them a
+  // local descriptor so byte ranges and automatic close work as usual.
+  const createReadStream = fs.createReadStream
+  fs.createReadStream = (file, options) => {
+    if (!project(file) || options?.fd != null) return createReadStream(file, options)
+    if (typeof options === 'string') options = { encoding: options }
+    const fd = open(file)
+    try { return createReadStream(file, { ...options, fd }) }
+    catch (error) { volume.closeSync(fd); throw error }
+  }
 }

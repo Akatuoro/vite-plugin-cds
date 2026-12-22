@@ -1,0 +1,22 @@
+{
+  "format": "node-playground-report-v1",
+  "command": "node index.js",
+  "report": {
+    "title": "Books endpoint returns 404 for a populated table",
+    "expected": "The Raven",
+    "observed": "The response includes a book but returns HTTP 404.",
+    "request": "GET /books\nAccept: application/json",
+    "status": 200
+  },
+  "active": "index.js",
+  "entries": [
+    [
+      "index.js",
+      "const { DatabaseSync } = require('node:sqlite')\nconst db = new DatabaseSync(':memory:')\ndb.exec(\"CREATE TABLE books(id INTEGER PRIMARY KEY, title TEXT); INSERT INTO books VALUES(1, 'The Raven')\")\n\nrequire('node:http').createServer((req, res) => {\n  const books = db.prepare('SELECT * FROM books').all()\n  res.statusCode = books.length ? 404 : 200\n  res.setHeader('content-type', 'application/json')\n  res.end(JSON.stringify(books))\n}).listen(4050)\n"
+    ],
+    [
+      "books.http",
+      "GET /books\nAccept: application/json\n"
+    ]
+  ]
+}

@@ -1,4 +1,5 @@
 import { Listener } from './listener.js';
+import { createRequestScope } from './async_hooks.js';
 import { HTTPParser } from 'http-parser-js';
 import { EventEmitter } from './events.js';
 import { Readable } from './stream.js';
@@ -203,6 +204,7 @@ function receive(socket, type, target) {
   const parser = new HTTPParser(type);
   const client = type === HTTPParser.RESPONSE;
   let message;
+  let dispatch = callback => callback();
   function detach() {
     socket.off('data', parse);
     socket.off('end', eof);
@@ -238,16 +240,17 @@ function receive(socket, type, target) {
     }
     const res = new ServerResponse(message);
     message.res = res;
-    target.emit('request', message, res);
+    dispatch = createRequestScope(res);
+    dispatch(() => target.emit('request', message, res));
   };
   parser[HTTPParser.kOnBody] = bytes => {
-    if (!message.push(bytes)) socket.pause();
+    if (!dispatch(() => message.push(bytes))) socket.pause();
   };
   parser[HTTPParser.kOnMessageComplete] = () => {
     message.complete = true;
     detach();
     if (message.upgrade) return;
-    message.push(null);
+    dispatch(() => message.push(null));
     // A complete response ends this one-use connection. Let the transport
     // acknowledge the final bytes before releasing the process handle.
     if (client) queueMicrotask(() => {

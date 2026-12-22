@@ -245,7 +245,7 @@ bar.onpointerdown = event => {
 consoleBody.onclick = event => {
   if (!event.target.closest('button, input') && !getSelection().toString()) input.focus()
 }
-for (const menu of document.querySelectorAll('[popover]:not(#point-history)')) {
+for (const menu of document.querySelectorAll('[popover]:not(#point-history, #sessions)')) {
   menu.onclick = event => { if (event.target.closest('button')) menu.hidePopover() }
 }
 adapt()

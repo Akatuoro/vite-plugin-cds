@@ -1,28 +1,12 @@
-import { completed } from './storage.js'
+import { completed, sessionFiles, sessionState, updateSession } from './storage.js'
 import { legacyCheckpoints } from './snapshots.js'
+import { createRepository } from '../../node/runtime/checkpoints.js'
+import { savedDirectory } from '../../node/runtime/project-paths.js'
 
-let worker
-function git(data) {
-  worker ??= new Worker(new URL('./checkpoint-worker.js', import.meta.url), { type: 'module' })
-  const instance = worker
-  const { port1, port2 } = new MessageChannel()
-  const task = Promise.withResolvers()
-  const failed = event => {
-    if (worker === instance) worker = undefined
-    task.reject(Error(event.message || 'Could not load Git'))
-  }
-  instance.addEventListener('error', failed)
-  port1.onmessage = ({ data }) => data.error ? task.reject(Error(data.error)) : task.resolve(data.result)
-  instance.postMessage(data, [port2])
-  return task.promise.finally(() => {
-    instance.removeEventListener('error', failed)
-    port1.close()
-  })
-}
-
-async function read(request) {
-  await completed(request.transaction)
-  return request.result
+const stores = new WeakMap()
+function repository(db) {
+  if (!stores.has(db)) stores.set(db, createRepository(db))
+  return stores.get(db)
 }
 
 function equal(a, b) {
@@ -34,26 +18,45 @@ export function differences(a, b) {
   return [...new Set([...a.keys(), ...b.keys()])].filter(path => !equal(a.get(path), b.get(path)))
 }
 
+// Only project dependencies can make a checkpoint dirty. A global install
+// belongs to the session, including when loading a pre-existing checkpoint.
+function localInstallations(images = []) {
+  return images.filter(image => image.dir !== null)
+}
+
+function checkoutInstallations(point, working) {
+  const global = working?.installations?.find(image => image.dir === null)
+  // An older bundle may have saved its only copy of a tool on a checkpoint.
+  return global ? [global, ...localInstallations(point.installations)] : point.installations
+}
+
+function sameInstallations(left, right) {
+  const a = localInstallations(left), b = localInstallations(right)
+  return a.length === b.length && a.every(({ dir, id }) =>
+    b.some(image => dir === image.dir && id === image.id))
+}
+
 export function title(point) {
   return point.name || (point.draft ? 'Draft · ' : '') + point.label
 }
 
 // Persist the cursor and files together. Never replace unseen changes from a
 // second tab that still has the same local workspace open.
-async function switchWorkspace(db, snapshot, next, forward) {
-  const tx = db.transaction(['heads', 'files'], 'readwrite')
+async function switchWorkspace(db, project, snapshot, next, forward) {
+  const tx = db.transaction(['heads', 'files', 'sessions'], 'readwrite')
   const store = tx.objectStore('files')
-  const keys = store.getAllKeys()
-  const values = store.getAll()
+  const keys = store.getAllKeys(sessionFiles(project))
+  const values = store.getAll(sessionFiles(project))
   let stale = false
   values.onsuccess = () => {
     stale = keys.result.length !== snapshot.files.size ||
-      keys.result.some((key, i) => !equal(values.result[i], snapshot.files.get(key)))
+      keys.result.some(([, key], i) => !equal(values.result[i], snapshot.files.get(key)))
     if (stale) return
-    tx.objectStore('heads').put({ id: next.id, forward }, 'local')
+    tx.objectStore('heads').put({ id: next.id, forward }, project)
+    updateSession(tx, project, { state: { ...sessionState(next), installations: checkoutInstallations(next, snapshot) } })
     for (const name of differences(snapshot.files, next.files)) {
-      if (next.files.has(name)) store.put(next.files.get(name), name)
-      else store.delete(name)
+      if (next.files.has(name)) store.put(next.files.get(name), [project, name])
+      else store.delete([project, name])
     }
   }
   await completed(tx)
@@ -61,6 +64,7 @@ async function switchWorkspace(db, snapshot, next, forward) {
 }
 
 export async function projectKey(params, hash) {
+  if (params.has('npm')) return 'npm:' + params.get('npm')
   if (params.has('github') || params.has('gist')) {
     return JSON.stringify(['github', 'gist', 'ref', 'path'].map(key => params.get(key)))
   }
@@ -71,38 +75,44 @@ export async function projectKey(params, hash) {
 }
 
 export async function loadCheckpoint(db, id) {
-  if (id.startsWith('[')) return legacyCheckpoints('get', id)
-  const tx = db.transaction(['points', 'trees', 'objects'])
-  const point = tx.objectStore('points').get(id)
-  const tree = tx.objectStore('trees').get(id)
-  const objects = new Map()
-  tree.onsuccess = () => {
-    for (const oid of tree.result?.objects ?? []) {
-      const file = tx.objectStore('objects').get(oid)
-      file.onsuccess = () => objects.set(oid, file.result)
-    }
+  const point = await (id.startsWith('[') ? legacyCheckpoints('get', id) : repository(db).load(id))
+  if (point) {
+    point.cwd = savedDirectory(point.cwd)
+    if (point.launch) point.launch.cwd = savedDirectory(point.launch.cwd)
   }
-  await completed(tx)
-  if (!point.result || !tree.result) throw Error('This checkpoint is no longer available.')
-  const files = await git({ id, objects, folders: tree.result.folders })
-  return { ...point.result, files }
+  return point
+}
+
+// "Open copy" starts a fresh runtime, so it needs the originating session's
+// current CLI image even when the checkpoint predates the install.
+export async function checkpointCopy(db, id) {
+  const point = await loadCheckpoint(db, id)
+  if (!point?.project) return point
+  const owner = db.transaction('sessions').objectStore('sessions').get(point.project)
+  await completed(owner.transaction)
+  point.installations = checkoutInstallations(point, owner.result?.state)
+  return point
 }
 
 // One cursor per working copy. A link always starts from its original source,
 // while the regular workspace resumes its last selection plus autosaved edits.
 export async function openHistory(db, project, initial) {
-  const local = project === 'local'
+  // The offline build includes the bundled Git worker. An already open
+  // development tab still uses a Vite-only worker URL, so load it now.
+  if (import.meta.env.DEV) await repository(db).warm()
+  const local = project === 'local' || project.startsWith('session-')
   const points = new Map()
   const changes = new Set()
   let current = initial
+  let installations = initial.installations
   let forward = []
   async function refresh() {
-    const list = await read(db.transaction('points').objectStore('points').index('project').getAll(project))
+    const list = await repository(db).list(project)
     points.clear()
     for (const point of list.sort((a, b) => a.time - b.time)) points.set(point.id, point)
   }
   await refresh()
-  const cursor = await read(db.transaction('heads').objectStore('heads').get(project))
+  const cursor = await repository(db).head(project)
   if (points.has(cursor?.id)) {
     const saved = await loadCheckpoint(db, cursor.id)
     const changed = differences(saved.files, initial.files)
@@ -113,7 +123,8 @@ export async function openHistory(db, project, initial) {
     }
   }
 
-  function observe(entries) {
+  function observe(entries, images) {
+    installations = images
     for (const [path, content] of entries) {
       if (equal(content, current.files.get(path))) changes.delete(path)
       else changes.add(path)
@@ -121,6 +132,7 @@ export async function openHistory(db, project, initial) {
   }
 
   function reconcile(snapshot) {
+    installations = snapshot.installations
     changes.clear()
     for (const path of differences(current.files, snapshot.files)) changes.add(path)
   }
@@ -128,7 +140,8 @@ export async function openHistory(db, project, initial) {
   function autoLabel(snapshot, [first, ...others], draft) {
     let label = 'Initial project'
     if (current.id) {
-      if (!first) label = current.command === snapshot.command ? 'Checkpoint' : 'Run command'
+      if (!first && !sameInstallations(current.installations, snapshot.installations)) label = 'Dependencies'
+      else if (!first) label = current.command === snapshot.command ? 'Checkpoint' : 'Run command'
       else if (others.length) label = first + ' + ' + others.length
       else if (!snapshot.files.has(first)) label = 'Deleted ' + first
       else if (!current.files.has(first)) label = 'Added ' + first
@@ -140,22 +153,24 @@ export async function openHistory(db, project, initial) {
     return unique
   }
 
+  function environmentChanged(snapshot) {
+    return current.custom !== snapshot.custom || !sameInstallations(current.installations, snapshot.installations)
+  }
+
   async function create(snapshot, name = '', draft = false) {
     const changed = differences(current.files, snapshot.files)
     // Materialize the opening state only once the user starts using history.
-    if (!current.id && (changed.length || current.custom !== snapshot.custom)) await create(current)
+    if (!current.id && (changed.length || environmentChanged(snapshot))) await create(current)
     const label = autoLabel(snapshot, changed, draft)
     const parent = current.id
-    const { files, active, command, selection, custom } = snapshot
-    const { id, objects, folders } = await git({ files, parent, label })
-    const point = { id, project, parent, name, label, active, command, custom, selection, draft, time: Date.now() }
-    const tx = db.transaction(['points', 'trees', 'objects', 'heads'], 'readwrite')
-    tx.objectStore('points').add(point)
-    tx.objectStore('trees').add({ objects: [...objects.keys()], folders }, id)
-    for (const [oid, bytes] of objects) tx.objectStore('objects').put(bytes, oid)
-    if (local || !parent) tx.objectStore('heads').put({ id, forward: [] }, project)
-    await completed(tx)
+    const { files, command } = snapshot
+    const point = await repository(db).save(files, {
+      project, parent, name, label, command, draft, ...sessionState(snapshot),
+      installations: localInstallations(snapshot.installations),
+    }, local || !parent)
+    const { id } = point
     current = { ...point, files }
+    installations = snapshot.installations
     changes.clear()
     forward = []
     points.set(id, point)
@@ -167,7 +182,7 @@ export async function openHistory(db, project, initial) {
     // writes that arrived while the checkpoint menu was open.
     if (!current.id) await create(current)
     const previous = current.id
-    if (differences(current.files, snapshot.files).length || current.custom !== snapshot.custom) {
+    if (differences(current.files, snapshot.files).length || environmentChanged(snapshot)) {
       await create(snapshot, '', true)
     }
     id ??= previous
@@ -180,9 +195,10 @@ export async function openHistory(db, project, initial) {
     }
     const future = points.get(trail.at(-1))?.parent === id ? [...trail.reverse(), ...forward]
       : forward.includes(id) ? forward.slice(forward.indexOf(id) + 1) : []
-    if (local) await switchWorkspace(db, snapshot, next, future)
+    if (local) await switchWorkspace(db, project, snapshot, next, future)
     forward = future
     current = next
+    installations = next.installations
     changes.clear()
     return next
   }
@@ -226,11 +242,12 @@ export async function openHistory(db, project, initial) {
   }
 
   return {
-    local, points, create, switchTo, rename, remove, observe, reconcile, refresh,
+    project, points, create, switchTo, rename, remove, observe, reconcile, refresh,
+    get forward() { return forward },
     get list() { return [...points.values()].reverse() },
     get: id => loadCheckpoint(db, id),
     get current() { return current },
-    get modified() { return changes.size > 0 },
+    get modified() { return changes.size > 0 || !sameInstallations(current.installations, installations) },
     get next() {
       return forward.find(key => points.has(key)) ??
         (current.id && this.list.find(point => point.parent === current.id)?.id)

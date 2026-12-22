@@ -36,7 +36,9 @@ async function useRegistry(route) {
       response = await readFile(fixture)
     } catch (error) {
       if (error.code !== 'ENOENT') throw error
-      return mode === 'replay' ? route.abort() : route.fallback()
+      if (mode !== 'replay') return route.fallback()
+      console.warn('Missing npm fixture', new URL(request.url()).pathname, request.headers().accept, key)
+      return route.abort()
     }
   } else {
     const upstream = await route.fetch({ maxRedirects: 0, timeout: 10000 })
@@ -65,32 +67,39 @@ async function useRegistry(route) {
   })
 }
 
-export async function run(page, command) {
+export async function run(page, command, timeout = 30000) {
   const status = page.locator('#status')
   await expect(status).toHaveAttribute('data-state', 'ready')
   const terminal = page.getByLabel('Terminal', { exact: true })
   await terminal.fill(command)
   await terminal.press('Enter')
-  await expect(status).toHaveAttribute('data-state', 'ready', { timeout: 30000 })
+  await expect(status, 'Waiting for ' + command).toHaveAttribute('data-state', 'ready', { timeout })
   return page.getByRole('log').locator('div').last()
 }
 
-export const test = base.extend({
+export async function configureRegistry(context) {
+  if (!['auto', 'record', 'replay', 'live'].includes(mode)) {
+    throw Error('PLAYGROUND_REGISTRY must be auto, record, replay or live')
+  }
+  if (mode === 'record') await mkdir(directory, { recursive: true })
+  if (mode !== 'live') {
+    await context.route(registry, useRegistry)
+    await context.route('**/__fetch/registry/-/npm/v1/security/**', route => route.fulfill({ json: {} }))
+  }
+}
+
+export const registryTest = base.extend({
+  context: async ({ context }, use) => {
+    await configureRegistry(context)
+    await use(context)
+  },
+})
+
+export const test = registryTest.extend({
   page: async ({ page }, use) => {
     await page.goto('/')
     await expect(page.locator('#status')).toHaveAttribute('data-state', 'ready')
     await use(page)
-  },
-  context: async ({ context }, use) => {
-    if (!['auto', 'record', 'replay', 'live'].includes(mode)) {
-      throw Error('PLAYGROUND_REGISTRY must be auto, record, replay or live')
-    }
-    if (mode === 'record') await mkdir(directory, { recursive: true })
-    if (mode !== 'live') {
-      await context.route(registry, useRegistry)
-      await context.route('**/__fetch/registry/-/npm/v1/security/**', route => route.fulfill({ json: {} }))
-    }
-    await use(context)
   },
 })
 

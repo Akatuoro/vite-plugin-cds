@@ -1,5 +1,7 @@
+import { homeDirectory, projectRoot } from './project-paths.js'
+
 // The runner owns these trees or creates them separately in each process.
-const reserved = new Set(['bin', 'opt', 'home', 'usr', 'tmp'])
+const reserved = new Set(['bin', 'opt', homeDirectory.slice(1), projectRoot.slice(1), 'usr', 'tmp'])
 
 function parts(name) {
   const segments = name.split('/')

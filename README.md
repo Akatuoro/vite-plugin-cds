@@ -5,6 +5,14 @@ A [vite](https://vitejs.dev/) plugin for bundling [@sap/cds](https://cap.cloud.s
 <img width="2672" height="1522" alt="On the left: Page with title 'CDS Plugin Test', a compile result, an OData response and a compile result from a worker. On the right: DevTools Console calling cds.compile, await INSERT.into and await cds.ql" src="https://github.com/user-attachments/assets/e037669f-3814-437b-b5b0-c1ff3cb0ab04" />
 
 
+## Browser playground and SDK
+
+Run `npm start -w node-playground` from this repository and open the URL Vite prints. The [Node playground](./test/node/README.md) runs CAP Bookshop, npm and a virtual terminal in the browser. Keep separate [project sessions](./test/node/README.md#sessions), transfer them with [portable bundles](./test/node/README.md#portable-session-bundles), reopen installed Git checkpoints [offline](./test/node/README.md#working-offline), inspect HTTP requests and live SQLite data, or share an [executable bug report](./test/node/README.md#executable-bug-reports).
+
+Use the [sandbox SDK](./node/README.md#sandbox-sdk) to mount files, run commands, query a virtual server and restore checkpoints from your own Vite app.
+
+Share a bug report as a self-contained link. The recipient can review the code, [install dependencies once and reproduce offline](./test/node/README.md#install-once-and-reproduce-offline), then test a fix against the same CLI or HTTP check.
+
 ## Usage
 
 Install following dependencies for a functional runtime:

@@ -85,12 +85,15 @@ async function bundle(options, format, minify = false) {
   return output[0]
 }
 
-export function createRuntimeConfig({ packages = ['npm'] } = {}) {
+export function createRuntimeConfig({ packages = ['npm'], checkpoints = false } = {}) {
   return {
     publicDir: local('./public'),
     plugins: [runtimePlugin(packages), browserServer()],
     worker: { format: 'es', plugins: () => [runtimePlugin(packages)] },
-    optimizeDeps: { noDiscovery: true, include: ['@napi-rs/wasm-runtime', '@napi-rs/wasm-runtime/fs'] },
+    optimizeDeps: {
+      noDiscovery: true,
+      include: ['@napi-rs/wasm-runtime', '@napi-rs/wasm-runtime/fs', ...checkpoints ? ['buffer/', 'isomorphic-git'] : []],
+    },
     server: { cors: false, headers: {
       'Cross-Origin-Resource-Policy': 'cross-origin',
       'Cross-Origin-Opener-Policy': 'same-origin',
@@ -100,5 +103,6 @@ export function createRuntimeConfig({ packages = ['npm'] } = {}) {
 }
 
 export const runtimeConfig = createRuntimeConfig()
+export const sandboxConfig = createRuntimeConfig({ checkpoints: true })
 
 export { fetchProxy } from './fetch-proxy.js'

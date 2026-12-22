@@ -25,7 +25,7 @@ test('mounts are optional, read-only and specific to a runtime', () => {
 })
 
 test('mounts reject invalid paths, reserved trees and file collisions before startup', () => {
-  for (const dir of ['etc', '/', '/etc/', '/home', '/bin', '/opt/bin', '/usr/local', '/tmp', '/var/../etc']) {
+  for (const dir of ['etc', '/', '/etc/', '/home', '/workspace', '/workspace/app', '/bin', '/opt/bin', '/usr/local', '/tmp', '/var/../etc']) {
     assert.throws(() => prepareMounts({ [dir]: {} }), TypeError)
   }
   for (const files of [{ '../bin/node': '' }, { '/absolute': '' }, { 'a/b': '', a: '' }, { file: 42 }, null]) {

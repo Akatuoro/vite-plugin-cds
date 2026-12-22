@@ -1,4 +1,6 @@
 import { changeFile, trackProject, restoreFiles, replaceProject } from './project.js'
+import { trackHome } from './home.js'
+import { homeDirectory, inProject, projectRoot } from './project-paths.js'
 import { beginCommand, interrupt, signal } from './interrupt.js'
 import { bins, loadFiles } from 'virtual:packages'
 import { serveFilesystem } from './remote-fs.js'
@@ -11,7 +13,7 @@ import fs from '../polyfills/fs/index.js'
 import path from '../polyfills/path.js'
 import { buildPreview } from './rolldown.js'
 
-const terminalEnv = { HOME: '/home', PATH: '/usr/local/bin:/bin', NODE_ENV: 'development' }
+const terminalEnv = { HOME: homeDirectory, PATH: '/usr/local/bin:/bin', NODE_ENV: 'development' }
 if (bins.length) terminalEnv.PATH += ':/opt/bin'
 const mounts = []
 function mount(dir, files) {
@@ -20,7 +22,8 @@ function mount(dir, files) {
 }
 
 fs.mkdirSync('/usr')
-fs.mkdirSync('/home', { recursive: true })
+fs.mkdirSync(projectRoot)
+fs.cwd = projectRoot
 const builtin = '# built into the browser runtime'
 // Protect the interpreter itself while keeping the global bin directory writable.
 fs.writeFileSync(execPath, builtin, { mode: 0o555 })
@@ -48,6 +51,31 @@ async function execute(payload) {
   return request({ execute: payload })
 }
 
+// Describe the command which actually opened a port, including the global
+// package providing its executable. A compound shell command may have
+// changed directory and done one-off setup before starting the server.
+async function launch(payload, program, args) {
+  const result = await execute(payload)
+  if (result.ports?.length) {
+    const { entry, cwd } = payload
+    const match = /^\/usr\/local\/lib\/node_modules\/((?:@[^/]+\/)?[^/]+)\//.exec(entry)
+    let tool
+    if (match) try {
+      const { name, version } = JSON.parse(fs.readFileSync(match[0] + 'package.json', 'utf8'))
+      if (name === match[1]) tool = name + '@' + version
+    } catch {}
+    result.launch = { program, args, cwd, tool }
+  }
+  return result
+}
+
+let persist, installationError
+async function installationStore(installation) {
+  const result = await request({ execute: { installation } }, installation.bytes ? [installation.bytes] : [])
+  if (result.failed) throw Error(result.text)
+  return result
+}
+
 async function command([program, ...args], cwd) {
   const env = terminalEnv
   signal.throwIfAborted()
@@ -55,9 +83,9 @@ async function command([program, ...args], cwd) {
   if (program === 'code') {
     if (args.length > 1) throw Error('Usage: code [folder]')
     const dir = path.resolve(cwd, args[0] ?? '.')
-    if (dir !== '/home' && !dir.startsWith('/home/')) throw Error('Choose a project folder')
+    if (!inProject(dir)) throw Error('Choose a project folder')
     if (!fs.statSync(dir).isDirectory()) throw Error('Not a directory: ' + dir)
-    return { editorRoot: dir.slice('/home/'.length) }
+    return { editorRoot: dir.slice(projectRoot.length + 1) }
   }
   if (program === 'help') {
     return { text: ['pwd  ls  cd  mkdir  cat  echo  rm  code [folder]  node  ps  ports  preview <port>  kill [-9] <pid>  rolldown', ...bins.map(file => path.basename(file))].join('  ') + '\n' }
@@ -73,22 +101,40 @@ async function command([program, ...args], cwd) {
     const [input, ...argv] = args
     if (!input) throw Error('Usage: node <file>')
     if (input === '-v' || input === '--version') return { text: version + '\n' }
+    if (input === '-e' || input === '--eval') {
+      if (!argv.length) throw Error('Expected a script after ' + input)
+      return launch({ cwd, entry: path.join(cwd, '[eval]'), args, environment: env }, program, args)
+    }
     const entry = path.resolve(cwd, input)
-    return execute({ cwd, entry, args: argv, environment: env })
+    return launch({ cwd, entry, args: argv, environment: env }, program, args)
   }
   const payload = { entry: executable, cwd, args, environment: env, restartKey: JSON.stringify([executable, cwd, args]) }
-  return execute(payload)
+  const result = await launch(payload, program, args)
+  if (persist && executable === '/opt/bin/npm' && !result.failed && !signal.aborted) {
+    try { await project.archive(installationStore) }
+    catch (error) { installationError = error.message }
+  }
+  return result
 }
 
-const shell = createShell(command, '/home', terminalEnv)
+const shell = createShell(command, projectRoot, terminalEnv)
 const project = trackProject(fs)
+let home
 // Commands already return their files. Coalesce writes from background servers.
-let running = false, refresh
+let running = false, refresh, projectChanged = false
 const filesystem = serveFilesystem(mounts, (file, event) => {
-  if (!project.change(file, event) || running || refresh) return
+  const source = project.change(file, event)
+  const personal = home?.change(file)
+  if (running || (!source && !personal)) return
+  projectChanged ||= source
+  if (refresh) return
   refresh = setTimeout(() => {
     refresh = undefined
-    if (!running) postMessage({ changed: true, ...project.snapshot() })
+    if (!running) {
+      const files = projectChanged ? project.snapshot() : undefined
+      postMessage({ changed: true, home: home?.changes(), ...files })
+    }
+    projectChanged = false
   }, 100)
 }, compileRequire)
 self.onmessage = async ({ data }) => {
@@ -110,13 +156,21 @@ self.onmessage = async ({ data }) => {
     return
   }
   running = true
+  persist = data.persist
+  installationError = undefined
   beginCommand()
   let result
   try {
     Object.assign(terminalEnv, data.env)
+    if (data.home) home = trackHome(fs, data.home)
     if (data.replace) {
-      replaceProject(fs, data.sources)
-      await shell.run('cd /home')
+      if (persist && data.installations) {
+        const missing = await project.restore(data.sources, data.installations, installationStore)
+        if (missing.length) installationError = missing[0]
+      } else replaceProject(fs, data.sources)
+      const dir = path.resolve(projectRoot, data.cwd ?? '.')
+      const valid = inProject(dir) && fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()
+      await shell.run(['cd', valid ? dir : projectRoot])
     } else if (data.sources) restoreFiles(fs, data.sources)
     if (data.change) changeFile(fs, shell.cwd, data.change)
     if (data.sync) result = {}
@@ -127,6 +181,7 @@ self.onmessage = async ({ data }) => {
   running = false
   if (signal.aborted) result = { failed: true, text: '^C' }
   if (data.sync) return postMessage(result)
-  postMessage({ ...result, text: result.text.trimEnd(), cwd: shell.cwd, ...project.snapshot(),
+  postMessage({ ...result, text: result.text.trimEnd(), cwd: shell.cwd, ...project.snapshot(), home: home?.changes(),
+    installations: persist ? project.images() : undefined, installationError,
     bins: fs.existsSync('/usr/local/bin') ? fs.readdirSync('/usr/local/bin') : [] })
 }

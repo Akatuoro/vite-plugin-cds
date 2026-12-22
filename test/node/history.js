@@ -1,5 +1,4 @@
 import { title } from './checkpoints.js'
-import { projectDialog } from './projects.js'
 
 const get = id => document.getElementById(id)
 const popover = get('point-history')
@@ -52,12 +51,8 @@ function icon(label, path, click) {
   return button
 }
 
-export function checkpointControls(history, { capture, prepare, restore, lock }) {
+export function checkpointControls(history, { capture, prepare, restore, lock, share }) {
   const command = get('shared').querySelector('input')
-  const share = projectDialog(capture, history, custom => {
-    command.value = custom
-    get('shared').hidden = !custom
-  })
   if (!history) return
   let busy = false
   const modified = () => history.modified || command.value !== (history.current.custom ?? '')
@@ -203,6 +198,6 @@ export function checkpointControls(history, { capture, prepare, restore, lock })
   update()
   return {
     busy(value) { busy = value; update() },
-    changed(entries) { history.observe(entries); update() },
+    changed(entries, installations) { history.observe(entries, installations); update() },
   }
 }

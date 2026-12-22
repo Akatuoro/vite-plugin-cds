@@ -31,9 +31,9 @@ function bootstrap({ origin, frame, closed, clients, owner }, serve, registry) {
     port1.onmessage = ({ data, ports: [reply] }) => {
       if (data.ready) ready.resolve()
       else if (data.error) ready.reject(Error(data.error))
-      else if (reply && data.type === 'preview-socket') {
+      else if (reply && owner && data.type === 'preview-socket') {
         registry.upgrade(owner, data.port, { url: data.url, protocols: data.protocols, headers: { origin } }, reply)
-      } else if (reply && data.type === 'preview-hot') {
+      } else if (reply && owner && data.type === 'preview-hot') {
         if (!owner.watch) return reply.close()
         clients.add(reply)
         reply.onmessage = ({ data, ports: [hot] }) => {
@@ -48,7 +48,25 @@ function bootstrap({ origin, frame, closed, clients, owner }, serve, registry) {
   return ready.promise
 }
 
-export function previewBridge(registry, { origins, dialog, signOut }) {
+export function warmPreview(port) {
+  return navigator.locks.request('preview:' + port, { ifAvailable: true }, async lock => {
+    if (!lock) return
+    const origin = originFor(port)
+    const frame = document.createElement('iframe')
+    const closed = Promise.withResolvers()
+    const deadline = Promise.withResolvers()
+    const timer = setTimeout(() => deadline.reject(Error('Preview cache timed out')), 10000)
+    try {
+      await Promise.race([bootstrap({ origin, frame, closed }, (_, reply) => reply.postMessage({ status: 410 })), deadline.promise])
+    } finally {
+      clearTimeout(timer)
+      closed.resolve()
+      frame.remove()
+    }
+  })
+}
+
+export function previewBridge(registry, { origins, dialog, signOut, ensureWorker }) {
   const listeners = new Map()
   const events = new AbortController()
   const { signal } = events
@@ -144,8 +162,10 @@ export function previewBridge(registry, { origins, dialog, signOut }) {
   }, { signal })
 
   async function start(listener) {
+    if (!globalThis.previewHosts) throw Error('Load /preview-host.js before starting a browser preview')
     if (!navigator.serviceWorker || !navigator.locks) throw Error('Preview requires service workers and Web Locks')
-    editorWorker ??= navigator.serviceWorker.register('/preview-sw.js').then(() => navigator.serviceWorker.ready)
+    editorWorker ??= (ensureWorker ? ensureWorker() :
+      navigator.serviceWorker.register('/preview-sw.js').then(() => navigator.serviceWorker.ready))
       .catch(error => { editorWorker = undefined; throw error })
     const closed = listener.closed.promise
     const deadline = Promise.withResolvers()

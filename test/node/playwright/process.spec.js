@@ -127,7 +127,7 @@ test('synchronous children use the shared shell, filesystem, stdin and process t
       cwd: 'work', env: { LABEL: 'label' }, input: Buffer.from([0, 255, 7])
     })
     console.log(result.status, result.pid > process.pid, Buffer.isBuffer(result.stdout), result.stdout.toString('hex'))
-    console.log(result.stderr.toString().trim() === '/home/work label a b ' + process.pid)
+    console.log(result.stderr.toString().trim() === '/workspace/work label a b ' + process.pid)
     const text = execSync('cd work && echo "two words" > out && cat out', { encoding: 'utf8' })
     console.log(typeof text, text.trim(), require('fs').readFileSync('work/out', 'utf8').trim())
     console.log(execFileSync('node', ['-e', 'console.log(require("child_process").execSync("echo nested").toString().trim())']).toString())
@@ -171,6 +171,7 @@ test('npm children resolve through PATH and run installs and scripts in their ow
     }))
     fs.writeFileSync('example/check.js', 'console.log(process.argv[2], process.cwd(), process.env.LABEL)')
     const options = { cwd: 'example', encoding: 'utf8', env: { ...process.env, LABEL: 'passed' } }
+    console.log('directories', execSync('echo "$PWD" "$HOME"', options).trim())
     const npm = execSync('command -v npm', options).trim()
     console.log(npm, execSync('command -v node', options).trim())
     const hidden = spawnSync('npm', ['--version'], { env: { PATH: '/bin' } })
@@ -188,10 +189,11 @@ test('npm children resolve through PATH and run installs and scripts in their ow
   `)
   const result = await run(page, 'node index.js')
   await expect(result).toContainText('/opt/bin/npm /usr/local/bin/node')
+  await expect(result).toContainText('directories /workspace/example /home')
   await expect(result).toContainText('hidden ENOENT')
   await expect(result).toContainText('missing 1 true')
   await expect(result).toContainText('installed true')
-  await expect(result).toContainText('0 two words /home/example passed')
+  await expect(result).toContainText('0 two words /workspace/example passed')
   await expect(result).toContainText('version "1.2.3"')
 })
 
@@ -229,7 +231,7 @@ test('terminal npm scripts share the supervised process tree and propagate failu
   const pid = (await job.innerText()).match(/PID (\d+)/)[1]
   const live = await run(page, 'ps -o pid,ppid,comm')
   await expect(live).toContainText(pid + ' 0 /opt/bin/npm')
-  await expect(live).toContainText('/home/scripts/serve.js')
+  await expect(live).toContainText('/workspace/scripts/serve.js')
   await run(page, 'kill ' + pid)
   await expect(await run(page, 'ps')).toHaveText('PID')
 })
@@ -263,7 +265,8 @@ test('a retry keeps npm in the foreground until install and audit finish', async
   await expect(output).toContainText('added 1 package')
   await expect(output).toContainText('complete')
   expect((await audit).headers()['content-encoding']).toBe('gzip')
-  await expect(await run(page, 'ls .npm/_logs')).toContainText('debug-0.log')
+  await expect(await run(page, 'ls ~/.npm/_logs')).toContainText('debug-0.log')
+  await expect(await run(page, 'ls -a')).not.toContainText('.npm')
 })
 
 test('npm audit returns a report through the playground relay', async ({ page }) => {

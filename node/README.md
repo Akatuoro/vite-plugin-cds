@@ -1,5 +1,55 @@
 # Browser Node runtime
 
+## Sandbox SDK
+
+Use the framework-independent [sandbox API](./sandbox.d.ts) in a browser app built with Vite. Install the optional peers `@rolldown/browser`, `@sqlite.org/sqlite-wasm`, `npm`, `buffer` and `isomorphic-git` at the versions in [package.json](../package.json). Export the sandbox configuration from `vite.config.js`.
+
+```js
+export { sandboxConfig as default } from 'vite-plugin-cds/node/runtime/vite.js'
+```
+
+In the browser, create one sandbox per independent project. The following example runs without external network access.
+
+```js
+import { createSandbox } from 'vite-plugin-cds/node/sandbox.js'
+
+const box = await createSandbox()
+try {
+  await box.mount({
+    'message.txt': 'Hello',
+    'index.js': `
+      const fs = require('node:fs')
+      require('node:http').createServer((req, res) => {
+        res.end(fs.readFileSync('message.txt'))
+      }).listen(3000)
+    `,
+  })
+  const baseline = await box.checkpoint('Working')
+  const server = await box.start('node index.js')
+  console.log(await (await server.fetch('/')).text()) // Hello
+  await box.writeFile('message.txt', 'Changed')
+  console.log(await (await server.fetch('/')).text()) // Changed
+  await box.restore(baseline) // Stops the server and restores files and cwd
+  console.log(await box.readFile('message.txt')) // Hello
+} finally {
+  box.dispose()
+}
+```
+
+- `mount(files)` merges files into the working tree. Paths are relative to `/workspace`. Supply text, `Uint8Array` values or `null` for empty directories with a trailing slash. Use `files()`, `readFile(path)`, `writeFile(path, value)` and `remove(path)` to manage the project. Directory removal is recursive and requires the trailing slash.
+- `exec(command)` accepts a shell string or an argument array. Inspect `{ text, failed, exitCode, cwd, pid, ports }` on the result. Check `failed` before proceeding. The SDK allows 120 seconds per foreground process by default. Pass `print` to receive background output and `onFiles` for background writes.
+- Use `await box.exec(['node', '-e', 'console.log(process.argv[1])', value])` for a short CommonJS script. The argument array passes values literally without shell expansion.
+- `start(command, { port })` returns the selected HTTP server or throws if it did not start. Omit the port to use the first HTTP listener. `server.fetch(path, init)` and `box.fetch('http://localhost:3000/path', init)` return standard responses over the virtual network. Redirects require explicit handling. A stale server handle cannot address a new job on the same port.
+- `ports()` lists HTTP ports. `interrupt()` cancels the current command. `await server.stop()` or `await box.stop(pid)` stops one job. `await box.stop()` stops all jobs. Dispose the sandbox when finished.
+- `checkpoint(name?)` returns a Git commit ID. `checkpoints()` lists metadata including parent IDs. `restore(id)` discards uncheckpointed changes, so checkpoint first if you need them. New checkpoints branch from the selected commit. The SDK saves only the project and its working directory. Files under `$HOME` and global npm tools survive a checkout within the same runtime and disappear on disposal. `await box.fork(id?)` creates an independent sandbox from that commit or the current files. Forks start with fresh history and no running processes or installed packages.
+- Set `storageKey` to persist checkpoints in IndexedDB and resume from `box.head`. A saved head takes precedence over initial files. Without a key, history lasts until disposal. Use different keys for independent workspaces.
+- Set `inspectDatabases: true` to access live SQLite connections through `box.databases()`. Each exposes `query(sql, parameters?)` and `export()`. SQL can modify the running application. `onNetwork` receives updates keyed by request ID for host and preview HTTP calls. Keep captured data private.
+- Use `server.fetch()` without any preview hosts. To expose a browser preview as well, serve the playground's [preview assets and wildcard hosts](../test/node/README.md#static-deployment), load `/preview-host.js` in the host HTML and pass `preview: { origins: element }`. Each running port adds a link to this container. The preview service worker needs a dedicated origin.
+
+The host page must be cross-origin isolated. The Vite configuration supplies development headers. For a deployed build, configure the [isolation headers and preview hosts](../test/node/README.md#static-deployment). To bundle additional packages with the SDK, use `createRuntimeConfig({ packages, checkpoints: true })`. Enable [external fetch](#external-fetch) explicitly for online npm installs. Only execute code and commands supplied by other people after review.
+
+## Low-level runtime
+
 For static built-in aliases use `nodeVite()` from `node/vite.js`. For an interactive runtime, install the optional peers `@rolldown/browser`, `@sqlite.org/sqlite-wasm` and `npm` at the versions listed in package.json. Export `runtimeConfig` from `vite-plugin-cds/node/runtime/vite.js` as your Vite config. It supplies the worker plugins, isolation headers and preview public directory.
 
 ```js
@@ -88,13 +138,13 @@ const run = createRuntime({
 
 Each key is an absolute directory. Its entries map relative file paths to strings or `Uint8Array` values. The runtime snapshots the files at startup and keeps them outside the editable project. Any sandbox script can read them, so keep secrets out of mounts.
 
-Mounts cannot overlap or replace the root directory. The runtime reserves the trees under `/home`, `/usr`, `/tmp`, `/bin` and `/opt`. Use paths without empty, `.` or `..` segments.
+Mounts cannot overlap or replace the root directory. The runtime reserves the trees under `/workspace`, `/home`, `/usr`, `/tmp`, `/bin` and `/opt`. Use paths without empty, `.` or `..` segments.
 
 ### Package and filesystem limits
 
 For packages that declare bundled dependencies, the runtime mounts JavaScript and JSON files from the installed distribution under `/opt/node_modules`. This preserves dynamic module loading and package subpaths. Other packages must bundle to standalone CommonJS with supported built-ins. Native addons and separate data files are unsupported. Browser preview entries still use project dependencies.
 
-Each Node process mounts the runner's `/home` and `/usr` trees, including project files and local and global npm installs. Running servers see changes made by the shell and other processes. The rest of the filesystem is private to the process, including `/tmp`. Built-in commands under `/bin` and configured packages under `/opt` are read-only local mounts. Each process keeps its own working directory, file descriptors and module cache.
+Each Node process mounts the project at `/workspace`, the virtual home directory at `/home` and global npm tools under `/usr/local`. The shell starts in `/workspace`. `cd` and `cd ~` go to `$HOME`. Running servers see changes made by the shell and other processes. The rest of the filesystem is private to the process, including `/tmp`. Built-in commands under `/bin` and configured packages under `/opt` are read-only local mounts. Each process keeps its own working directory, file descriptors and module cache.
 
 `fs.mount('/home', volume)` routes absolute paths under `/home` to the same paths on the volume. Calling `fs.mount(path)` without a volume makes the file or directory at that path read-only. Mounts cannot overlap. Copies can cross mounts. Renames across mounts fail with `EXDEV`.
 
@@ -102,11 +152,13 @@ Use Chrome, Chromium or Safari with the isolation headers supplied by the Vite c
 
 The `commandTimeout` option sets the foreground process deadline in milliseconds. It defaults to 15,000. The playground allows 120,000 so a command can wait for network retries. Referenced one-shot timers keep a command in the foreground. Servers, intervals and watchers can run in the background.
 
-Each runner serializes commands and retains its own in-memory filesystem and working directory. Source paths are relative to `/home`. Results include `text`, `failed`, `cwd`, global `bins` and a `files` snapshot. Files that cannot be decoded as UTF-8 retain their bytes. Pass `print` for background output and `onFiles` for snapshots after background writes.
+Each runner serializes commands and retains its own in-memory filesystem and working directory. Source paths are relative to `/workspace`. Results include `text`, `failed`, `cwd`, global `bins` and a `files` snapshot. Files that cannot be decoded as UTF-8 retain their bytes. Pass `print` for background output and `onFiles` for snapshots after background writes.
+
+The [playground](../test/node/README.md#sessions) also stores the virtual home per session. A host that needs this behavior can pass `onHome(changes, background)` to `createRuntime` and call `await run.openHome(entries)` once before the first command. Start with an empty map for a new session. Apply each `[relativePath, entry]` pair to that session’s map, deleting the path when the entry is `undefined`. Keep this map separate from project snapshots and exports. The host owns persistence. Without `openHome`, the runtime keeps home files in memory only.
 
 Call `run.interrupt()` to interrupt the current command. This closes its Node sandbox or aborts pending npm downloads. Synchronous work in the runtime worker can finish before it processes the interrupt. Completed filesystem writes remain in place. Use `kill <pid>` for a listening server.
 
-To switch projects while the terminal is idle, call `run.stopAll()` to stop background jobs. Use `await run('')` to collect their final writes, then `await run.replace(sources)` to replace the project and return to `/home`. Supply all project files with relative paths. Empty folders use a trailing slash and a `null` value. Installed packages are reused where the manifest and lockfiles match.
+To switch projects while the terminal is idle, call `run.stopAll()` to stop background jobs. Use `await run('')` to collect their final writes, then `await run.replace(sources, cwd)` to replace the project. The working directory defaults to `/workspace` if omitted or missing. A checkout leaves home files and global npm tools in place for the lifetime of the runtime. Supply all project files with relative paths. Empty folders use a trailing slash and a `null` value. The runtime keeps three inactive installations in memory and reuses them when their paths and package inputs match.
 
 Call `run.dispose()` when you no longer need the runtime. It stops all processes, closes previews and discards the in-memory filesystem. Active, queued and future calls to `run()` and `run.sync()` reject. Repeated disposal is safe.
 
