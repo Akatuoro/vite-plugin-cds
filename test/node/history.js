@@ -1,3 +1,4 @@
+import { comparison } from './compare.js'
 import { title } from './checkpoints.js'
 
 const get = id => document.getElementById(id)
@@ -181,11 +182,12 @@ export function checkpointControls(history, { capture, prepare, restore, lock, s
   popover.ontoggle = event => {
     if (event.newState === 'open') list.querySelector('.current')?.scrollIntoView({ block: 'nearest' })
   }
-  get('point-compare').onclick = () => {
-    popover.hidePopover()
-    get('checkpoints').click()
-  }
-  get('projects').addEventListener('close', update)
+  const compare = comparison(history, capture)
+  get('point-compare').onclick = () => action(async () => {
+    await prepare(false)
+    await compare()
+  })
+  get('comparison').onclose = update
   command.addEventListener('input', update)
   const narrow = matchMedia('(max-width: 510px)')
   function layout() {

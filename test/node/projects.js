@@ -1,5 +1,5 @@
-import { legacyCheckpoints, projectHash, reportFile, validateCommand } from './snapshots.js'
-import { differences, title } from './checkpoints.js'
+import { projectHash, reportFile, validateCommand } from './snapshots.js'
+import { title } from './checkpoints.js'
 import { containsCredentials } from './requests.js'
 import { reportSetup } from './commands.js'
 import { projectRoot } from '../../node/runtime/project-paths.js'
@@ -26,42 +26,18 @@ const reportFields = get('report-fields')
 const request = get('report-request')
 const result = get('result')
 const included = get('included')
-const [base, target] = get('compare').querySelectorAll('select')
-const changes = get('changes')
-const fork = get('compare').querySelector('a')
 
-function describe(data) {
-  if (data === undefined) return 'File absent'
-  if (data === null) return 'Empty folder'
-  return typeof data === 'string' ? data : 'Binary · ' + data.length + ' bytes'
+export function dialogAction(message, task) {
+  return async () => {
+    message.textContent = ''
+    try { await task() }
+    catch (error) { message.textContent = error.message }
+  }
 }
 
-function compare(left, right) {
-  changes.replaceChildren()
-  for (const name of differences(left, right).sort()) {
-    const kind = !left.has(name) ? 'Added' : !right.has(name) ? 'Deleted' : 'Changed'
-    changes.add(new Option(kind + ' · ' + name, name))
-  }
-  changes.disabled = !changes.length
-  get('versions').hidden = !changes.length
-  if (!changes.length) changes.add(new Option('No file differences'))
-  const [before, after] = get('versions').children
-  changes.onchange = () => {
-    before.textContent = describe(left.get(changes.value))
-    after.textContent = describe(right.get(changes.value))
-  }
-  changes.onchange()
-}
-
-export function projectDialog(capture, history, setCommand) {
+export function projectDialog(capture) {
   let snapshot, lockfile, revision = 0
-  function action(task) {
-    return async () => {
-      message.textContent = ''
-      try { await task() }
-      catch (error) { message.textContent = error.message }
-    }
-  }
+  const action = task => dialogAction(message, task)
 
   function resetResult() {
     revision++
@@ -125,23 +101,17 @@ export function projectDialog(capture, history, setCommand) {
   }
   request.oninput = describeCheck
 
-  // The Bug report and Checkpoints UI is experimental. Either can move out of the Share dialog.
-  function tab(history, report = false) {
-    message.textContent = ''
-    get('sharing').hidden = history
-    get('timeline').hidden = !history
+  function tab(mode) {
+    const report = mode === 'report'
     reportFields.hidden = !report
     get('download-report').hidden = !report
-    get('report-tab').setAttribute('aria-pressed', report)
-    get('history-tab').setAttribute('aria-pressed', history)
-    get('share-tab').setAttribute('aria-pressed', !history && !report)
+    for (const name of ['share', 'report']) get(name + '-tab').setAttribute('aria-pressed', name === mode)
     get('link').textContent = report ? 'Create report link' : 'Create link'
     resetResult()
   }
 
-  function openDialog(compareMode, project = capture(), reportMode = false) {
+  function openDialog(mode, project = capture()) {
     snapshot = project
-    get('history-tab').hidden = Boolean(project.id)
     get('share-tab').textContent = project.id ? 'Share checkpoint' : 'Share'
     get('share-source').hidden = !project.id
     get('share-source').textContent = project.id ? title(project) : ''
@@ -166,18 +136,15 @@ export function projectDialog(capture, history, setCommand) {
       included.append(row)
     }
     lockfile = findLockfile()
-    resetResult()
     dialog.showModal()
-    if (compareMode) return timeline()
-    tab(false, reportMode)
+    tab(mode)
   }
 
-  get('snapshots').onclick = () => openDialog(false)
+  get('snapshots').onclick = () => openDialog('share')
   get('open-report').onclick = () => window.open(projectURL('?report'), '_blank', 'noopener')
-  get('report-bug').onclick = () => openDialog(false, capture(), true)
-  get('report-tab').onclick = () => tab(false, true)
-  get('history-tab').disabled = !history
-  get('checkpoints').onclick = action(() => openDialog(true))
+  get('report-bug').onclick = () => openDialog('report')
+  get('report-tab').onclick = () => tab('report')
+  get('share-tab').onclick = () => tab('share')
 
   function command() {
     validateCommand(launch.value)
@@ -225,65 +192,11 @@ export function projectDialog(capture, history, setCommand) {
     get('copy').textContent = 'Copied'
   })
 
-  async function refresh() {
-    const key = base.value
-    const other = target.value
-    fork.href = projectURL(new URLSearchParams({ checkpoint: key }))
-    const saved = await history.get(key)
-    const current = other ? await history.get(other) : snapshot
-    if (key !== base.value || other !== target.value) return
-    if (!saved || !current) throw Error('Checkpoint unavailable. Reopen Checkpoints.')
-    fork.textContent = 'Open copy of ' + title(saved) + ' ↗'
-    compare(saved.files, current.files)
-  }
-
-  async function timeline() {
-    tab(true)
-    get('compare').hidden = true
-    await history.refresh()
-    const points = history.list
-    if (history.project === 'local') {
-      for (const id of (await legacyCheckpoints('list')).reverse()) {
-        const [time, , name] = JSON.parse(id)
-        points.push({ id, time, name })
-      }
-    }
-    base.replaceChildren()
-    target.replaceChildren(new Option('Current project', ''))
-    for (const point of points) {
-      const label = title(point) + ' · ' + new Date(Number(point.time)).toLocaleString()
-      base.add(new Option(label, point.id))
-      target.add(new Option(label, point.id))
-    }
-    if (!points.length) return
-    if (history.points.has(history.current.id)) base.value = history.current.id
-    get('compare').hidden = false
-    await refresh()
-  }
-  base.onchange = target.onchange = action(refresh)
-  get('history-tab').onclick = action(timeline)
-  get('share-tab').onclick = () => tab(false)
-  get('save-point').onclick = action(async () => {
-    const field = get('checkpoint-name')
-    const launchCommand = command()
-    const latest = capture()
-    const custom = launchCommand !== latest.command ? launchCommand : latest.custom
-    await history.create({ ...latest, command: launchCommand, custom }, field.value.trim())
-    setCommand(custom)
-    snapshot = capture()
-    field.value = ''
-    await timeline()
-  })
-  get('remove-point').onclick = action(async () => {
-    if (!confirm('Delete ' + base.selectedOptions[0].text + '?')) return
-    await history.remove(base.value, capture())
-    await timeline()
-  })
   return {
-    share: project => openDialog(false, project),
+    share: project => openDialog('share', project),
     report(request, observed, port) {
       const project = capture(port)
-      openDialog(false, { ...project, report: { ...project.report, request, observed } }, true)
+      openDialog('report', { ...project, report: { ...project.report, request, observed } })
     },
   }
 }

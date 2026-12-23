@@ -96,13 +96,14 @@ export async function checkpointCopy(db, id) {
 
 // One cursor per working copy. A link always starts from its original source,
 // while the regular workspace resumes its last selection plus autosaved edits.
-export async function openHistory(db, project, initial) {
+export async function openHistory(db, project, capture) {
   // The offline build includes the bundled Git worker. An already open
   // development tab still uses a Vite-only worker URL, so load it now.
   if (import.meta.env.DEV) await repository(db).warm()
   const local = project === 'local' || project.startsWith('session-')
   const points = new Map()
   const changes = new Set()
+  const initial = capture()
   let current = initial
   let installations = initial.installations
   let forward = []
@@ -110,6 +111,16 @@ export async function openHistory(db, project, initial) {
     const list = await repository(db).list(project)
     points.clear()
     for (const point of list.sort((a, b) => a.time - b.time)) points.set(point.id, point)
+    forward = forward.filter(id => points.has(id))
+    if (!current.id) return
+    // Another tab can remove the selected checkpoint or change its parent.
+    const saved = points.get(current.id)
+    if (saved) Object.assign(current, { name: saved.name, parent: saved.parent })
+    else {
+      const snapshot = capture()
+      current = points.has(current.parent) ? await loadCheckpoint(db, current.parent) : snapshot
+      reconcile(snapshot)
+    }
   }
   await refresh()
   const cursor = await repository(db).head(project)
@@ -157,7 +168,8 @@ export async function openHistory(db, project, initial) {
     return current.custom !== snapshot.custom || !sameInstallations(current.installations, snapshot.installations)
   }
 
-  async function create(snapshot, name = '', draft = false) {
+  async function create(snapshot, draft = false) {
+    if (current.id && !draft) await refresh()
     const changed = differences(current.files, snapshot.files)
     // Materialize the opening state only once the user starts using history.
     if (!current.id && (changed.length || environmentChanged(snapshot))) await create(current)
@@ -165,7 +177,7 @@ export async function openHistory(db, project, initial) {
     const parent = current.id
     const { files, command } = snapshot
     const point = await repository(db).save(files, {
-      project, parent, name, label, command, draft, ...sessionState(snapshot),
+      project, parent, name: '', label, command, draft, ...sessionState(snapshot),
       installations: localInstallations(snapshot.installations),
     }, local || !parent)
     const { id } = point
@@ -183,7 +195,7 @@ export async function openHistory(db, project, initial) {
     if (!current.id) await create(current)
     const previous = current.id
     if (differences(current.files, snapshot.files).length || environmentChanged(snapshot)) {
-      await create(snapshot, '', true)
+      await create(snapshot, true)
     }
     id ??= previous
     if (id === current.id) return
@@ -204,23 +216,37 @@ export async function openHistory(db, project, initial) {
   }
 
   async function rename(id, name) {
-    const point = { ...points.get(id), name: name.trim() }
     const tx = db.transaction('points', 'readwrite')
-    tx.objectStore('points').put(point)
+    const row = tx.objectStore('points').openCursor(id)
+    row.onsuccess = () => {
+      if (row.result) row.result.update({ ...row.result.value, name: name.trim() })
+    }
     await completed(tx)
-    points.set(id, point)
+    await refresh()
+    if (!points.has(id)) throw Error('This checkpoint is no longer available.')
   }
 
-  async function remove(id, snapshot) {
+  async function remove(id) {
     if (id.startsWith('[')) return legacyCheckpoints('delete', id)
-    const point = points.get(id)
-    if (!point) throw Error('Checkpoint unavailable. Reopen history.')
     const tx = db.transaction(['points', 'objects', 'trees', 'heads'], 'readwrite')
     const metadata = tx.objectStore('points')
     const trees = tx.objectStore('trees')
-    metadata.delete(id)
-    for (const child of points.values()) {
-      if (child.parent === id) metadata.put({ ...child, parent: point.parent })
+    // Reparent only the children that still exist in this transaction.
+    const head = tx.objectStore('heads').openCursor(project)
+    const list = metadata.index('project').getAll(project)
+    list.onsuccess = () => {
+      const point = list.result.find(item => item.id === id)
+      if (!point) return
+      metadata.delete(id)
+      for (const child of list.result) {
+        if (child.parent === id) metadata.put({ ...child, parent: point.parent })
+      }
+      if (head.result) {
+        const cursor = head.result.value
+        if (cursor.id === id) cursor.id = point.parent
+        cursor.forward = cursor.forward.filter(key => key !== id)
+        head.result.update(cursor)
+      }
     }
     const tree = trees.get(id)
     trees.delete(id)
@@ -230,15 +256,7 @@ export async function openHistory(db, project, initial) {
         used.onsuccess = () => { if (!used.result) tx.objectStore('objects').delete(oid) }
       }
     }
-    const future = forward.filter(key => key !== id)
-    if (local) tx.objectStore('heads').put({ id: current.id === id ? point.parent : current.id, forward: future }, project)
     await completed(tx)
-    await refresh()
-    forward = future
-    if (current.id === id) {
-      current = point.parent ? await loadCheckpoint(db, point.parent) : snapshot
-      reconcile(snapshot)
-    } else if (current.parent === id) current.parent = point.parent
   }
 
   return {

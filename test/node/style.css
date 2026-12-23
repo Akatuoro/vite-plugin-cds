@@ -392,30 +392,40 @@ footer:not(.full):has(.terminal-body:not([hidden]) #welcome:not([hidden]) #repro
 #setup-hint { display: block; color: var(--muted); padding-left: 23px }
 #report-fields :is(#status-field, #exit-field) { flex: 0 1 140px }
 #report-request, #launch { font: 13px/1.5 var(--mono) }
-#projects { width: min(660px, 94vw); max-width: none; color: var(--text) }
-#projects section { gap: 10px }
-#projects form { grid-template-columns: minmax(0, 1fr) }
+.project-dialog { width: min(660px, 94vw); max-width: none; color: var(--text) }
+.project-dialog section { gap: 10px }
+.project-dialog form { grid-template-columns: minmax(0, 1fr) }
 #share-result div { flex-wrap: wrap }
 #link-size { flex: 1 1 180px }
 #lock-option button { padding: 0; color: var(--accent); text-decoration: underline }
 #lock-option span { margin-left: 4px }
 #issue-request { white-space: pre-wrap; overflow-wrap: anywhere }
-#projects .tabs { justify-content: start; border-bottom: 1px solid var(--line); padding-bottom: 8px; flex-wrap: wrap; gap: 5px }
-#projects .tabs button:last-child { margin-left: auto }
-#projects [aria-pressed=true], #projects a { color: var(--accent); background: var(--selected); border-radius: 6px; padding: 5px 10px }
-#projects a { margin-right: auto; overflow-wrap: anywhere }
+.project-dialog .tabs { justify-content: start; border-bottom: 1px solid var(--line); padding-bottom: 8px; flex-wrap: wrap; gap: 5px }
+.project-dialog .tabs button:last-child { margin-left: auto }
+.project-dialog [aria-pressed=true], .project-dialog a { color: var(--accent); background: var(--selected); border-radius: 6px; padding: 5px 10px }
+.project-dialog a { margin-right: auto; overflow-wrap: anywhere }
 #projects .primary { background: var(--accent) }
-#projects div { align-items: center }
-#projects select { flex: 1; background: var(--canvas); padding: 6px; border: 1px solid var(--line); border-radius: 6px }
+.project-dialog div { align-items: center }
+#comparison { width: min(900px, 94vw) }
+#compare label { min-width: 0; flex: 1; font-size: 13px; color: var(--muted) }
+#compare select { width: 100%; margin-top: 4px; background: var(--canvas); color: var(--text); padding: 6px; border: 1px solid var(--line); border-radius: 6px }
+#compare div:last-child { flex-wrap: wrap }
 #included { max-height: 25vh; overflow: auto; gap: 2px; overflow-wrap: anywhere }
 #included input { width: auto; margin-right: 8px; accent-color: var(--accent) }
-#projects [role=alert], #remove-point { color: #ffa9a3 }
-#versions pre { margin: 0; align-self: stretch; background: var(--canvas); flex: 1; padding: 8px; max-height: 34vh; font: 12px/1.6 var(--mono); overflow: auto }
+.project-dialog [role=alert], #remove-point { color: #ffa9a3 }
+#versions pre { margin: 0; align-self: stretch; background: var(--canvas); flex: 1; padding: 10px; max-height: 45vh; font: 12px/1.6 var(--mono); overflow: auto }
 @media (max-width: 760px) {
   #shared { gap: 4px }
   #link-size { flex-basis: 100% }
 
-  #projects { padding: 12px }
+  .project-dialog { padding: 12px }
+  #compare select, #comparison button, #compare a { min-height: 44px }
+  #compare a { display: flex; align-items: center }
+}
+@media (max-width: 550px) {
+  #compare div:first-child, #versions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px }
+  #versions pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 22vh }
+  #versions pre::before { content: attr(data-version); display: block; margin-bottom: 5px; font: 13px var(--sans); color: var(--accent) }
 }
 #github-dialog, #report-dialog { width: 390px }
 #report-dialog [role=alert] { color: #ffa9a3 }

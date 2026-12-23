@@ -136,7 +136,6 @@ function setBusy(value, label) {
   busy = value
   controls?.busy(value)
   sessions?.busy(value)
-  document.querySelector('#checkpoints').disabled = !controls || value
   document.querySelector('#snapshots').disabled = document.querySelector('#report-bug').disabled = launchButton.disabled = value
   input.disabled = false
   picker.disabled = runExampleButton.disabled = value
@@ -835,7 +834,7 @@ async function start() {
   if (state) resume(state)
   if (db && (temporary || persist)) try {
     key ??= temporary ? await projectKey(params, source) : sessionId
-    checkpoints = await openHistory(db, key, capture())
+    checkpoints = await openHistory(db, key, capture)
     await reportCache?.restore(checkpoints.current)
     // Before sessions, the only saved working directory was on the checkpoint.
     if (!temporary && !state && checkpoints.current.id) {
@@ -858,11 +857,7 @@ async function start() {
     collectInstallations(db).catch(error => console.warn('Installation cleanup unavailable', error))
   }
   projectCommand.addEventListener('change', () => save([]))
-  projects = projectDialog(capture, checkpoints, custom => {
-    projectCommand.value = custom
-    shared.hidden = !custom
-    save([])
-  })
+  projects = projectDialog(capture)
   controls = checkpointControls(checkpoints, { capture, prepare, restore, lock, share: projects.share })
   busy = false
   await run('')

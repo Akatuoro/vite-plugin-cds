@@ -132,7 +132,6 @@
     <hr>
     <button id="snapshots" disabled>Share…</button>
     <button id="report-bug" disabled>Bug report…</button>
-    <button id="checkpoints" disabled>Checkpoints…</button>
     <hr>
     <button id="reset-playground" disabled>Reset playground…</button>
   </div>
@@ -360,17 +359,15 @@
     <button data-action="terminal">Open in terminal</button>
     <button data-action="delete">Delete</button>
   </div>
-  <!-- Experimental UI. The Bug report and Checkpoints panels are crowded and open to redesign. -->
-  <dialog id="projects" aria-label="Project snapshots">
+  <dialog id="projects" class="project-dialog" aria-label="Share project">
     <form method="dialog">
       <div class="tabs">
         <button type="button" id="share-tab">Share</button>
         <button type="button" id="report-tab">Bug report</button>
-        <button type="button" id="history-tab">Checkpoints</button>
-        <button aria-label="Close snapshots" title="Close snapshots">×</button>
+        <button aria-label="Close sharing" title="Close sharing">×</button>
       </div>
       <label>Run command from /workspace<input id="launch" maxlength="2048" spellcheck="false" autocomplete="off"></label>
-      <section id="sharing">
+      <section>
         <p id="share-source" hidden></p>
         <section id="report-fields" hidden>
           <label id="setup-field" hidden>
@@ -405,15 +402,24 @@
           </div>
         </section>
       </section>
-      <section id="timeline" hidden>
-        <p>Use + in the header to save instantly. Switch checkpoints there, or compare versions and open a separate copy here.</p>
-        <div><input id="checkpoint-name" aria-label="Checkpoint name" placeholder="Checkpoint name" maxlength="80"><button type="button" class="primary" id="save-point">Save checkpoint</button></div>
-        <section id="compare" hidden>
-          <div><select aria-label="Base checkpoint"></select><span>vs</span><select aria-label="Compare with"></select></div>
-          <div><a target="_blank" rel="noopener">Open copy ↗</a><button type="button" id="remove-point">Delete checkpoint</button></div>
-          <select id="changes" aria-label="File differences"></select>
-          <div id="versions"><pre></pre><pre></pre></div>
-        </section>
+      <p role="alert"></p>
+    </form>
+  </dialog>
+  <dialog id="comparison" class="project-dialog" aria-labelledby="comparison-title">
+    <form method="dialog">
+      <div class="tabs">
+        <h2 id="comparison-title">Compare checkpoints</h2>
+        <button aria-label="Close comparison" title="Close comparison">×</button>
+      </div>
+      <p id="no-points" hidden>Use + in the header or press Ctrl/⌘ + S to save your first checkpoint.</p>
+      <section id="compare" hidden>
+        <div>
+          <label>Base checkpoint<select id="base-point"></select></label>
+          <label>Compare with<select id="target-point"></select></label>
+        </div>
+        <select id="changes" aria-label="File differences"></select>
+        <div id="versions"><pre aria-label="Base file"></pre><pre aria-label="Compared file"></pre></div>
+        <div><a target="_blank" rel="noopener">Open copy ↗</a><button type="button" id="remove-point">Delete base checkpoint</button></div>
       </section>
       <p role="alert"></p>
     </form>

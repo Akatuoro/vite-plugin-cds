@@ -9,11 +9,6 @@ function normalizeBindArgs(args) {
   return args; // varargs => array
 }
 
-function isPragmaWrite(sqlish) {
-  // Heuristic: PRAGMA foo = bar / PRAGMA foo(bar) / PRAGMA foo = 'x'
-  return /[=()]|^\s*(?:journal_mode|synchronous|locking_mode|temp_store|cache_size)\b/i.test(sqlish);
-}
-
 export function createBetterSqlite3Like(sqlite3, {
   filename = ":memory:",
   flags = "c",
@@ -133,11 +128,6 @@ export function createBetterSqlite3Like(sqlite3, {
 
     pragma(pragma, simplify = true) {
       const sql = /^\s*pragma\b/i.test(pragma) ? pragma : `PRAGMA ${pragma}`;
-      if (isPragmaWrite(pragma) || /;\s*$/.test(sql)) {
-        this._db.exec(sql);
-        return simplify ? undefined : [];
-      }
-      // Reads: PRAGMA foo; often returns 1 row / 1 col
       return simplify
         ? this._db.selectValue(sql)
         : this._db.selectArrays(sql);
